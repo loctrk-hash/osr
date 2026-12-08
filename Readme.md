@@ -1,6 +1,6 @@
 # OSR LINE Webhook
 
-以 Python async 建立的 LINE Messaging API Webhook 後端。使用者加入官方帳號（follow）後，會收到 `welcome` 訊息；使用者資料、Webhook 去重紀錄與瀏覽器 session 都存在 Redis。
+以 Python async 建立的 LINE Messaging API Webhook 後端。使用者加入官方帳號（follow）後，會收到 `welcome` 訊息；在聊天室傳送 `test` 或 `ping` 可取得目前時間與 `welcome`。使用者資料、Webhook 去重紀錄、follow 次數與瀏覽器 session 都存在 Redis。
 
 ## 技術棧
 
@@ -24,7 +24,7 @@ app/
 ├── line/
 │   ├── security.py    # X-Line-Signature 驗證
 │   ├── client.py      # LINE API client
-│   └── handlers.py    # follow / unfollow 處理
+│   └── handlers.py    # follow / unfollow / message 處理
 └── routers/
     ├── webhook.py     # POST /webhook
     └── health.py      # GET /healthz
@@ -106,6 +106,7 @@ curl -s http://127.0.0.1:4040/api/tunnels
 2. 按 **Verify**，應回傳成功
 3. 開啟 **Use webhook**
 4. 用手機加入官方帳號，聊天室會收到 `welcome`
+5. 若帳號已是好友（不會再產生 follow 事件），改在聊天室傳送 `test` 或 `ping` 驗證
 
 > ngrok 的公開 URL 若變動，需同步更新 LINE Console 的 Webhook URL。
 
@@ -117,7 +118,13 @@ curl -s http://127.0.0.1:4040/api/tunnels
 | GET | `/healthz` | 檢查 app 與 Redis |
 | GET | `/` | 狀態頁，第一次造訪會建立 Redis session |
 
-Webhook 流程：驗證 `X-Line-Signature` → 以 `webhookEventId` 去重 → `follow` 事件抓取 profile、寫入 Redis、回覆 `WELCOME_MESSAGE`；`unfollow` 事件將狀態改為 `inactive`。回覆動作在背景執行，Webhook 會快速回 `200`。
+Webhook 流程：驗證 `X-Line-Signature` → 以 `webhookEventId` 去重 → 依事件類型分派：
+
+- `follow`：抓取 profile、寫入 Redis、回覆 `WELCOME_MESSAGE`
+- `unfollow`：將 `follow_status` 改為 `inactive`
+- `message`：僅處理 `test` / `ping`，回覆目前時間與 `WELCOME_MESSAGE`，其他文字忽略
+
+回覆與 profile 查詢等動作都在背景執行，Webhook 會快速回 `200`。
 
 ### 測試指令
 
@@ -134,10 +141,10 @@ welcome
 
 | Key | 型別 | 內容 |
 |---|---|---|
-| `{prefix}user:{userId}` | Hash | `displayName`、`follow_status`、`first_follow_at`、`last_event_at` 等 |
+| `{prefix}user:{userId}` | Hash | `user_id`、`displayName`、`pictureUrl`、`statusMessage`、`follow_status`、`first_follow_at`、`last_event_at`；profile 欄位只在有值時寫入 |
 | `{prefix}event:{webhookEventId}` | String | 去重標記，TTL 10 分鐘 |
 | `{prefix}session:{sid}` | String (JSON) | 瀏覽器 session，cookie 名稱 `osr_sid` |
-| `{prefix}stat:follows` | Counter | follow 次數 |
+| `{prefix}stat:follows` | Counter | follow 次數；僅在 follow 時建立，無 TTL |
 
 檢查資料：
 
