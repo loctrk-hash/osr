@@ -2,12 +2,15 @@
 
 以 Python async 建立的 LINE Messaging API Webhook 後端。使用者加入官方帳號（follow）後，會收到 `welcome` 訊息；在聊天室傳送 `test` 或 `ping` 可取得目前時間與 `welcome`。使用者資料、Webhook 去重紀錄、follow 次數與瀏覽器 session 都存在 Redis。
 
+另外提供多店家登入架構的 MySQL schema（`osr_DB`）。目前是初始建置階段：DB、DB user、7 張 tables 與 SQL 腳本已完成，Python app 尚未接入 MySQL，也還沒有 ORM / Alembic。
+
 ## 技術棧
 
 | 元件 | 用途 |
 |---|---|
 | Python 3.12 + FastAPI + uvicorn | HTTP server（預設 `0.0.0.0:3030`） |
 | Redis 7 + `redis.asyncio` | 使用者資料、事件去重、session |
+| MySQL 8.0 | 多店家登入架構 schema（`osr_DB`，目前尚未接入 Python） |
 | httpx | 呼叫 LINE Reply / Profile API |
 | pydantic-settings | 從 `.env` 讀取設定 |
 | pytest + fakeredis | 單元測試，不碰正式 Redis |
@@ -28,8 +31,15 @@ app/
 └── routers/
     ├── webhook.py     # POST /webhook
     └── health.py      # GET /healthz
+db/
+├── 00_create_database.sql
+├── 01_create_user.sql        # 密碼由 init_db.sh 代入
+├── 02_schema.sql
+├── 03_seed_roles.sql
+└── README.md
 scripts/
 ├── dev.sh             # 啟動 / 停止 / log
+├── init_db.sh         # 建立 osr_DB / osr_pyuser / tables
 └── simulate_follow.py # 送出帶簽章的測試事件
 tests/                 # pytest
 ```
@@ -91,6 +101,69 @@ curl -sS http://127.0.0.1:3030/healthz
 | `LOG_LEVEL` | `INFO` | log 等級 |
 
 `.env` 已被 `.gitignore` 忽略，請勿提交。
+
+MySQL 連線設定尚未加入 `.env`；下一階段接入 Python 時才會新增 `MYSQL_*` 變數。
+
+## MySQL 資料庫（初始階段）
+
+MySQL schema 目前獨立於 Python app。需要建立或重建 schema 時執行：
+
+```bash
+./scripts/init_db.sh
+```
+
+腳本需要 MySQL 管理員（預設 `root`）密碼，會依序建立：
+
+- `osr_DB`（`utf8mb4 / utf8mb4_0900_ai_ci`）
+- `osr_pyuser`（`localhost` 與 `127.0.0.1`，只給 DML）
+- 7 張 tables
+- 4 個角色 seed
+- 一組 transaction smoke test（執行後 rollback）
+
+完成後會印出 `osr_pyuser` 密碼一次，請保留下來，下一階段接入 Python 時會用到。腳本可重複執行，但重新執行會輪替 `osr_pyuser` 密碼。
+
+### 資料表
+
+| Table | 用途 |
+|---|---|
+| `pfUserInfo` | 平台管理者；支援帳密與 LINE 登入 |
+| `pfShopRole` | 店家角色目錄（manager / FOH / cashier / host） |
+| `pfRoleAuth` | 角色可執行哪些程式 |
+| `pfShopControl` | 店家控制資料（平台維護） |
+| `shopInfo` | 店家資訊（1:1 對應 `pfShopControl`） |
+| `shopUserInfo` | 店家員工資料與預設店家/角色 |
+| `userShop` | 員工所屬店家；一人可在多店，每店一個角色 |
+
+平台層 tables 只有平台管理者會操作；店家層 tables 是多店家共用，店家操作不可修改 `shopId`。`shopId` 建立後視為不可變，目前由應用層禁止 UPDATE。
+
+### 權限與時區
+
+`osr_pyuser` 只有：
+
+```sql
+SELECT, INSERT, UPDATE, DELETE ON osr_DB.*
+```
+
+沒有 `CREATE / ALTER / DROP`；schema 由 MySQL 管理員建立。
+
+`osr_DB` 的 `DATETIME` 一律以 UTC 儲存。每個 osr 連線都要執行：
+
+```sql
+SET SESSION time_zone = '+00:00';
+```
+
+這個設定只影響該條連線，不會修改 MySQL 全域 `time_zone`。同一實例的 `Ledger1_DB` / `Ledger13_DB` 依賴 `Asia/Taipei (+08:00)`，因此**不要**執行 `SET GLOBAL time_zone`、修改 `my.cnf` 的 `default-time-zone` 或更改作業系統時區。詳細說明見 `db/README.md`。
+
+### 驗證
+
+```bash
+mysql -u root -p -e "SHOW TABLES FROM osr_DB;"
+mysql -u root -p -e "SELECT roleId, roleName FROM osr_DB.pfShopRole ORDER BY id;"
+mysql -u osr_pyuser -p -e "SELECT COUNT(*) FROM osr_DB.pfShopRole;"
+
+# app user 不可 DDL（應失敗）
+mysql -u osr_pyuser -p osr_DB -e "CREATE TABLE _should_fail (id INT);"
+```
 
 ## 設定 LINE Webhook
 
@@ -159,7 +232,7 @@ redis-cli HGETALL osr:user:<userId>
 .venv/bin/pytest -q
 ```
 
-測試使用 `fakeredis` 與假的 LINE client，不需要真實憑證，也不會寫入正式 Redis。
+測試使用 `fakeredis` 與假的 LINE client，不需要真實憑證，也不會寫入正式 Redis。`pytest` 不需要 MySQL；DB schema 由 `scripts/init_db.sh` 內的 smoke test 與權限檢查驗證。
 
 本機模擬 follow 事件（需 `.env` 內已有 `LINE_CHANNEL_SECRET`）：
 
@@ -175,4 +248,8 @@ redis-cli HGETALL osr:user:<userId>
 - 只從原始 request body 驗證簽章，不要重新序列化 JSON。
 - 不在 log 中輸出 channel secret、access token 或 reply token。
 - Redis 僅綁定 `127.0.0.1`；若未來開放外部連線，請設定 `requirepass` 並填入 `REDIS_PASSWORD`。
+- `osr_pyuser` 只給 `SELECT / INSERT / UPDATE / DELETE`，不給 DDL；schema 由 MySQL 管理員或未來的 migration 帳號處理。
+- `db/01_create_user.sql` 是密碼模板，`scripts/init_db.sh` 執行時才代入；不要提交真實密碼。
+- 不要修改 MySQL 全域 `time_zone` 或 `my.cnf` 的 `default-time-zone`，以免影響同一實例的 `Ledger1_DB` / `Ledger13_DB`。
+- `shopId` 建立後視為不可變；應用層的 update DTO 不可暴露 `shopId`。
 - 服務目前以 `scripts/dev.sh` 背景執行；之後可改用 pm2 管理。
