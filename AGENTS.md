@@ -5,9 +5,10 @@
 - Python 3.12 + FastAPI async 後端，作為 LINE Messaging API Webhook 接收端，預設監聽 `0.0.0.0:3030`。
 - Redis 用於使用者資料、Webhook 去重、follow 次數統計與瀏覽器 session；dev server 為 `127.0.0.1:6379`、無密碼。
 - MySQL 8.0（`osr_DB`）由 Python app 以 `aiomysql` 做最小整合（連線池；每連線設定 `SET time_zone = '+00:00'`）。Phase 1 已在 `follow`（及 `test`/`ping` 訊息）流程中以 `lineId` 查/建 `shopUserInfo`（新使用者預設 `defaultRole='guest'`，不寫入 `defaultShop/nickName`），並依 role 嘗試綁定 Rich Menu（需設定對應 `RICH_MENU_ID_*`）。尚未引入 ORM/Alembic。
+- 已建立 5 種角色 Rich Menu（guest / manager / FOH / cashier / host），定義在 `app/services/rich_menu_definitions.py`，圖片在 `assets/rich_menus/`，由 `scripts/rich_menu.py` 管理。guest 已設為全體預設 Rich Menu。
 - 設定一律從 `.env` 讀取（`app/config.py`，pydantic-settings）。`.env` 不進 git；修改 `.env.example` 時請同步更新 `Readme.md`。
 - 對外 HTTPS 由 ngrok 提供，隧道指向 `localhost:3030`。
-- 已處理的 Webhook 事件：`follow`、`unfollow`、`message`；`message` 僅回應 `test` / `ping`，其他文字忽略（且僅在該指令時觸發 shop user ensure/Rich Menu 綁定嘗試）。
+- 已處理的 Webhook 事件：`follow`、`unfollow`、`message`、`postback`；`message` 僅回應 `test` / `ping`，其他文字忽略（且僅在該指令時觸發 shop user ensure/Rich Menu 綁定嘗試）。`postback` 目前對 Rich Menu 項目回覆其選單文字。
 
 ## 常用指令
 
@@ -32,6 +33,13 @@ python3 -m venv .venv
 # 健康檢查
 curl -sS http://127.0.0.1:3030/healthz
 
+# Rich Menu（建立前可先 --dry-run）
+.venv/bin/python scripts/rich_menu.py images
+.venv/bin/python scripts/rich_menu.py create --dry-run
+.venv/bin/python scripts/rich_menu.py create
+.venv/bin/python scripts/rich_menu.py list
+.venv/bin/python scripts/rich_menu.py delete --yes
+
 # 模擬 LINE follow 事件（需 .env 內有 LINE_CHANNEL_SECRET）
 .venv/bin/python scripts/simulate_follow.py
 ```
@@ -42,9 +50,14 @@ curl -sS http://127.0.0.1:3030/healthz
 - LINE Webhook 必須使用原始 request body 驗證 `X-Line-Signature`，不可先重新序列化 JSON。
 - 不要記錄 channel secret、access token 或 reply token。
 - 新增事件處理請放在 `app/line/handlers.py`；Webhook 路由只負責驗簽、去重與分派。
+- Rich Menu 的 area、label、postback key 集中在 `app/services/rich_menu_definitions.py`，不要在其他地方硬寫 bounds 或重複定義。
+- Rich Menu 圖片上傳必須使用 `LINE_API_DATA_BASE_URL`（`https://api-data.line.me`）；一般 Messaging API 使用 `LINE_API_BASE_URL`。
+- Rich Menu 尚未實作的項目由 `handle_postback()` 回覆選單文字；新增功能時在 handler 補上處理，不要改回 message action。
+- 重建 Rich Menu 會使既有 per-user 綁定失效；變更選單後需讓使用者重新觸發 follow / `test` / `ping`，或日後實作批次 relink。
+- `SHOP_WEB_BASE_URL` 為空時，「進入店內」會退回 postback 並回覆文字；設定網址後需重新執行 `scripts/rich_menu.py create`。
 - profile 查詢、回覆訊息等背景工作使用 `BackgroundTasks`，避免阻塞 Webhook 回應；這類工作屬於 best-effort，遺失時可重送事件。
 - 測試指令 `test` / `ping` 由 `handle_message()` 處理，會更新 Redis 使用者資料並回覆目前時間與 `WELCOME_MESSAGE`。
-- 依賴版本固定在 `requirements.txt` 與 `requirements-dev.txt`，新增依賴後請同步更新。
+- 依賴版本固定在 `requirements.txt` 與 `requirements-dev.txt`，新增依賴後請同步更新。Pillow 只在開發環境產生 Rich Menu 圖片；產出的 PNG 需進版控。
 - 目前未設定 lint / typecheck 指令；不要宣稱專案有這些工具。
 
 ## MySQL / osr_DB

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     line_channel_secret: str = ""
     line_channel_access_token: str = ""
     line_api_base_url: str = "https://api.line.me"
+    # Rich menu (and other binary content) uploads use the data API host.
+    line_api_data_base_url: str = "https://api-data.line.me"
 
     # Redis
     redis_host: str = "127.0.0.1"
@@ -48,6 +50,9 @@ class Settings(BaseSettings):
     rich_menu_id_cashier: str = ""
     rich_menu_id_host: str = ""
 
+    # Opened by the "進入店內" rich menu item. Empty -> reply with the item label.
+    shop_web_base_url: str = ""
+
     @field_validator("redis_prefix")
     @classmethod
     def normalize_redis_prefix(cls, value: str) -> str:
@@ -60,6 +65,11 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_log_level(cls, value: str) -> str:
         return value.strip().upper()
+
+    @field_validator("shop_web_base_url")
+    @classmethod
+    def normalize_shop_web_base_url(cls, value: str) -> str:
+        return value.strip()
 
 
 @lru_cache

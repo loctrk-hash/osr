@@ -88,5 +88,29 @@ def message_payload(
     }
 
 
+def postback_payload(
+    data: str,
+    *,
+    user_id: str = "Utestuser",
+    reply_token: str = "reply-token-1",
+    event_id: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "destination": "Udestination",
+        "events": [
+            {
+                "type": "postback",
+                "timestamp": int(time.time() * 1000),
+                "webhookEventId": event_id or str(uuid.uuid4()),
+                "deliveryContext": {"isRedelivery": False},
+                "mode": "active",
+                "source": {"type": "user", "userId": user_id},
+                "replyToken": reply_token,
+                "postback": {"data": data},
+            }
+        ],
+    }
+
+
 def encode_payload(payload: dict[str, Any]) -> bytes:
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")

@@ -45,6 +45,7 @@ def create_app(
             app.state.line_client = LineClient(
                 settings.line_channel_access_token,
                 settings.line_api_base_url,
+                data_base_url=settings.line_api_data_base_url,
             )
         # MySQL pool (Phase 1)
         if app.state.mysql_pool is None:

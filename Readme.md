@@ -2,7 +2,9 @@
 
 以 Python async 建立的 LINE Messaging API Webhook 後端。使用者加入官方帳號（follow）後，會收到 `welcome` 訊息；在聊天室傳送 `test` 或 `ping` 可取得目前時間與 `welcome`。使用者資料、Webhook 去重紀錄、follow 次數與瀏覽器 session 都存在 Redis。
 
-另外提供多店家登入架構的 MySQL schema（`osr_DB`）。目前是初始建置階段：DB、DB user、7 張 tables 與 SQL 腳本已完成，Python app 尚未接入 MySQL，也還沒有 ORM / Alembic。
+另外提供多店家登入架構的 MySQL schema（`osr_DB`）。目前是初始建置階段：DB、DB user、7 張 tables 與 SQL 腳本已完成，Python app 已接入 MySQL 最小讀寫。
+
+依角色提供 5 種 Rich Menu（guest / manager / FOH / cashier / host），由 `scripts/rich_menu.py` 建立與管理。尚未實作的選單項目會由 Webhook 回覆該項目文字。
 
 ## 技術棧
 
@@ -10,10 +12,11 @@
 |---|---|
 | Python 3.12 + FastAPI + uvicorn | HTTP server（預設 `0.0.0.0:3030`） |
 | Redis 7 + `redis.asyncio` | 使用者資料、事件去重、session |
-| MySQL 8.0 | 多店家登入架構 schema（`osr_DB`，目前尚未接入 Python） |
-| httpx | 呼叫 LINE Reply / Profile API |
+| MySQL 8.0 | 多店家登入架構 schema（`osr_DB`，Python 以 `aiomysql` 做最小讀寫） |
+| httpx | 呼叫 LINE Reply / Profile / Rich Menu API |
 | pydantic-settings | 從 `.env` 讀取設定 |
 | pytest + fakeredis | 單元測試，不碰正式 Redis |
+| Pillow（dev） | 產生 Rich Menu 圖片 |
 
 ## 專案結構
 
@@ -22,15 +25,23 @@ app/
 ├── main.py            # FastAPI app factory、lifespan、狀態頁
 ├── config.py          # .env 設定
 ├── deps.py            # FastAPI dependencies
+├── mysql.py           # aiomysql pool
 ├── redis_client.py    # Redis async client
 ├── session.py         # Redis-backed session middleware
 ├── line/
 │   ├── security.py    # X-Line-Signature 驗證
 │   ├── client.py      # LINE API client
-│   └── handlers.py    # follow / unfollow / message 處理
+│   └── handlers.py    # follow / unfollow / message / postback 處理
+├── services/
+│   ├── rich_menu_definitions.py  # 5 種 Rich Menu 的單一定義
+│   ├── rich_menu_image.py        # Pillow 圖片產生
+│   ├── rich_menu_service.py      # role -> Rich Menu ID
+│   └── shop_user_service.py      # shopUserInfo 查/建
 └── routers/
     ├── webhook.py     # POST /webhook
     └── health.py      # GET /healthz
+assets/
+└── rich_menus/        # 5 張 2500x1686 PNG（可替換設計）
 db/
 ├── 00_create_database.sql
 ├── 01_create_user.sql        # 密碼由 init_db.sh 代入
@@ -40,6 +51,7 @@ db/
 scripts/
 ├── dev.sh             # 啟動 / 停止 / log
 ├── init_db.sh         # 建立 osr_DB / osr_pyuser / tables
+├── rich_menu.py       # 建立 / 列出 / 刪除 Rich Menu
 └── simulate_follow.py # 送出帶簽章的測試事件
 tests/                 # pytest
 ```
@@ -88,6 +100,7 @@ curl -sS http://127.0.0.1:3030/healthz
 | `LINE_CHANNEL_SECRET` | 空 | Messaging API channel secret，用於驗證簽章 |
 | `LINE_CHANNEL_ACCESS_TOKEN` | 空 | Long-lived channel access token |
 | `LINE_API_BASE_URL` | `https://api.line.me` | LINE API 位址 |
+| `LINE_API_DATA_BASE_URL` | `https://api-data.line.me` | Rich Menu 圖片上傳用的 data API 位址 |
 | `REDIS_HOST` | `127.0.0.1` | Redis 主機 |
 | `REDIS_PORT` | `6379` | Redis 連接埠 |
 | `REDIS_PASSWORD` | 空 | 目前 dev server 的 Redis 無密碼 |
@@ -109,14 +122,64 @@ curl -sS http://127.0.0.1:3030/healthz
 | `RICH_MENU_ID_FOH` | 空 | FOH 角色對應的 Rich Menu ID |
 | `RICH_MENU_ID_CASHIER` | 空 | cashier 角色對應的 Rich Menu ID |
 | `RICH_MENU_ID_HOST` | 空 | host 角色對應的 Rich Menu ID |
+| `SHOP_WEB_BASE_URL` | 空 | 「進入店內」開啟的網址；空值時改為回覆「進入店內」 |
 
 `.env` 已被 `.gitignore` 忽略，請勿提交。
 
-MySQL 連線設定可於 `.env` 設定（Phase 1 已接入 Python，最小連線）。詳見下方「設定項目」。
+MySQL 連線設定可於 `.env` 設定（Phase 1 已接入 Python，最小連線）。修改 `.env` 後請重新啟動服務：`./scripts/dev.sh restart`。
+
+## Rich Menu
+
+Rich Menu 的唯一定義在 `app/services/rich_menu_definitions.py`，圖片由 `app/services/rich_menu_image.py` 以 Pillow 產生到 `assets/rich_menus/`。
+
+| 角色 | 可點選項目（3 欄 × 2 列，其餘空白） |
+|---|---|
+| `guest` | 輸入邀請碼、掃描 QRcode |
+| `manager` | 進入店內、訂單拍照、修改訂單 |
+| `FOH` | 進入店內、訂單拍照、修改訂單 |
+| `cashier` | 進入店內、結帳 |
+| `host` | 進入店內、訂單拍照、修改訂單 |
+
+- `進入店內` 是 URI action，開啟 `SHOP_WEB_BASE_URL`。
+- 其他項目使用 postback（`osr:rm:<key>`）。目前尚未實作對應工作時，Webhook 會直接回覆該項目的文字，例如點「訂單拍照」會回覆 `訂單拍照`。
+- `SHOP_WEB_BASE_URL` 為空時，「進入店內」也會退回 postback 並回覆 `進入店內`。
+
+### 建立與管理
+
+```bash
+# 重新產生 5 張 PNG（需要 Pillow，僅開發環境）
+.venv/bin/python scripts/rich_menu.py images
+
+# 預覽要建立/刪除的內容，不呼叫建立 API、不改 .env
+.venv/bin/python scripts/rich_menu.py create --dry-run
+
+# 建立 5 個 Rich Menu、上傳圖片、把 guest 設為預設、寫回 .env
+.venv/bin/python scripts/rich_menu.py create
+
+# 列出 LINE 上的 Rich Menu 與 .env 內的 ID
+.venv/bin/python scripts/rich_menu.py list
+
+# 刪除 osr_richmenu_* 並清空 .env 內的 ID（需 --yes）
+.venv/bin/python scripts/rich_menu.py delete --yes
+```
+
+`create` 會先刪除名稱同為 `osr_richmenu_*` 的舊選單再重建，並備份 `.env` 為 `.env.bak`。完成後需重啟服務：
+
+```bash
+./scripts/dev.sh restart
+```
+
+注意事項：
+
+- 重建 Rich Menu 會讓既有使用者的 per-user 綁定失效；使用者需再次觸發 follow / `test` / `ping` 才會重新綁定。guest 已設為全體預設，可降低影響。
+- Rich Menu 的 area 建立後無法修改；變更 `SHOP_WEB_BASE_URL`、選單項目或圖片後，請重新執行 `create`。
+- 圖片必須是 2500×1686、不超過 1MB；目前產出的 PNG 約 37–55KB。
+- Pillow 只在開發環境需要；`assets/rich_menus/*.png` 已納入版控，可直接替換設計後再 `create`。
+- 預設字型為 Noto Sans CJK；找不到時可用 `--font /path/to/font.otf` 或 `RICH_MENU_FONT_PATH` 指定。
 
 ## MySQL 資料庫 (Phase 1 已接入 Python 最小讀寫)
 
-MySQL schema 目前獨立於 Python app。需要建立或重建 schema 時執行：
+MySQL schema 由 `db/` 下的 SQL 腳本建立與管理；Python app 以 `aiomysql` 做最小讀寫。需要建立或重建 schema 時執行：
 
 ```bash
 ./scripts/init_db.sh
@@ -130,7 +193,7 @@ MySQL schema 目前獨立於 Python app。需要建立或重建 schema 時執行
 - 5 個角色 seed（含 guest）
 - 一組 transaction smoke test（執行後 rollback）
 
-完成後會印出 `osr_pyuser` 密碼一次，請保留下來，下一階段接入 Python 時會用到。腳本可重複執行，但重新執行會輪替 `osr_pyuser` 密碼。
+完成後會印出 `osr_pyuser` 密碼一次，請保留作為 Python app 的 `MYSQL_PASSWORD`。腳本可重複執行，但重新執行會輪替 `osr_pyuser` 密碼。
 
 ### 資料表
 
@@ -203,9 +266,10 @@ curl -s http://127.0.0.1:4040/api/tunnels
 
 Webhook 流程：驗證 `X-Line-Signature` → 以 `webhookEventId` 去重 → 依事件類型分派：
 
-- `follow`：抓取 profile、寫入 Redis、回覆 `WELCOME_MESSAGE`
+- `follow`：抓取 profile、寫入 Redis、建立 `shopUserInfo`（guest）、依角色綁定 Rich Menu、回覆 `WELCOME_MESSAGE`
 - `unfollow`：將 `follow_status` 改為 `inactive`
 - `message`：僅處理 `test` / `ping`，回覆目前時間與 `WELCOME_MESSAGE`，其他文字忽略
+- `postback`：處理 Rich Menu 點擊；尚未實作的項目回覆該選單文字
 
 回覆與 profile 查詢等動作都在背景執行，Webhook 會快速回 `200`。
 
@@ -243,6 +307,8 @@ redis-cli HGETALL osr:user:<userId>
 ```
 
 測試使用 `fakeredis` 與假的 LINE client，不需要真實憑證，也不會寫入正式 Redis。`pytest` 不需要 MySQL；DB schema 由 `scripts/init_db.sh` 內的 smoke test 與權限檢查驗證。
+
+Rich Menu 相關測試（`tests/test_rich_menu.py`）涵蓋選單定義、area 範圍、URI/postback payload、postback 回覆與 LINE client 呼叫；Pillow 已列在 `requirements-dev.txt`。
 
 本機模擬 follow 事件（需 `.env` 內已有 `LINE_CHANNEL_SECRET`）：
 

@@ -11,7 +11,12 @@ from redis.asyncio import Redis
 from app.config import Settings
 from app.deps import get_app_settings, get_line_client, get_redis
 from app.line.client import LineClient
-from app.line.handlers import handle_follow, handle_message, handle_unfollow
+from app.line.handlers import (
+    handle_follow,
+    handle_message,
+    handle_postback,
+    handle_unfollow,
+)
 from app.line.security import verify_signature
 
 logger = logging.getLogger(__name__)
@@ -81,6 +86,8 @@ async def line_webhook(
             background_tasks.add_task(handle_unfollow, redis, settings, event)
         elif event_type == "message":
             background_tasks.add_task(handle_message, redis, line, settings, event, mysql_pool)
+        elif event_type == "postback":
+            background_tasks.add_task(handle_postback, redis, line, settings, event, mysql_pool)
         else:
             logger.debug("ignored webhook event type: %s", event_type)
 

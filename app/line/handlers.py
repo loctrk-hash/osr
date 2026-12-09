@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 
 from app.config import Settings
 from app.line.client import LineAPIError, LineClient
+from app.services.rich_menu_definitions import label_for_postback_data
 from app.services.rich_menu_service import rich_menu_id_for_role
 from app.services.shop_user_service import ensure_shop_user
 
@@ -177,6 +178,40 @@ async def handle_message(
         await line.reply_text(reply_token, reply_text)
     except (LineAPIError, httpx.HTTPError) as exc:
         logger.warning("failed to send test reply to %s: %s", user_id, exc)
+
+
+async def handle_postback(
+    _redis: Redis,
+    line: LineClient,
+    _settings: Settings,
+    event: dict[str, Any],
+    _mysql_pool=None,
+) -> None:
+    """Handle rich menu taps.
+
+    Phase 1: every menu item that has no implementation yet replies with its
+    own menu label (for example, tapping 訂單拍照 replies "訂單拍照").
+    """
+    postback = event.get("postback") or {}
+    data = str(postback.get("data") or "")
+    user_id = (event.get("source") or {}).get("userId")
+    label = label_for_postback_data(data)
+
+    if label is None:
+        logger.debug("ignored postback data (user=%s)", user_id)
+        return
+
+    logger.info("menu postback: user=%s data=%r", user_id, data[:80])
+
+    reply_token = event.get("replyToken")
+    if not reply_token:
+        logger.warning("postback event has no replyToken (user=%s)", user_id)
+        return
+
+    try:
+        await line.reply_text(reply_token, label)
+    except (LineAPIError, httpx.HTTPError) as exc:
+        logger.warning("failed to send postback reply to %s: %s", user_id, exc)
 
 
 async def handle_unfollow(
