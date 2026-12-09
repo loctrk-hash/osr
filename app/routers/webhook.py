@@ -74,12 +74,13 @@ async def line_webhook(
             continue
 
         event_type = event.get("type")
+        mysql_pool = getattr(request.app.state, "mysql_pool", None)
         if event_type == "follow":
-            background_tasks.add_task(handle_follow, redis, line, settings, event)
+            background_tasks.add_task(handle_follow, redis, line, settings, event, mysql_pool)
         elif event_type == "unfollow":
             background_tasks.add_task(handle_unfollow, redis, settings, event)
         elif event_type == "message":
-            background_tasks.add_task(handle_message, redis, line, settings, event)
+            background_tasks.add_task(handle_message, redis, line, settings, event, mysql_pool)
         else:
             logger.debug("ignored webhook event type: %s", event_type)
 

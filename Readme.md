@@ -99,12 +99,22 @@ curl -sS http://127.0.0.1:3030/healthz
 | `USER_DATA_TTL_SECONDS` | `7776000` | 使用者資料 TTL（90 天） |
 | `WEBHOOK_DEDUPE_TTL_SECONDS` | `600` | Webhook 去重 TTL |
 | `LOG_LEVEL` | `INFO` | log 等級 |
+| `MYSQL_HOST` | `127.0.0.1` | MySQL 主機（osr_DB） |
+| `MYSQL_PORT` | `3306` | MySQL 連接埠 |
+| `MYSQL_USER` | `osr_pyuser` | MySQL 使用者（僅 DML） |
+| `MYSQL_PASSWORD` | 空 | MySQL 密碼 |
+| `MYSQL_DATABASE` | `osr_DB` | 資料庫名稱 |
+| `RICH_MENU_ID_GUEST` | 空 | guest 角色對應的 Rich Menu ID（未設定則不綁定） |
+| `RICH_MENU_ID_MANAGER` | 空 | manager 角色對應的 Rich Menu ID |
+| `RICH_MENU_ID_FOH` | 空 | FOH 角色對應的 Rich Menu ID |
+| `RICH_MENU_ID_CASHIER` | 空 | cashier 角色對應的 Rich Menu ID |
+| `RICH_MENU_ID_HOST` | 空 | host 角色對應的 Rich Menu ID |
 
 `.env` 已被 `.gitignore` 忽略，請勿提交。
 
-MySQL 連線設定尚未加入 `.env`；下一階段接入 Python 時才會新增 `MYSQL_*` 變數。
+MySQL 連線設定可於 `.env` 設定（Phase 1 已接入 Python，最小連線）。詳見下方「設定項目」。
 
-## MySQL 資料庫（初始階段）
+## MySQL 資料庫 (Phase 1 已接入 Python 最小讀寫)
 
 MySQL schema 目前獨立於 Python app。需要建立或重建 schema 時執行：
 
@@ -117,7 +127,7 @@ MySQL schema 目前獨立於 Python app。需要建立或重建 schema 時執行
 - `osr_DB`（`utf8mb4 / utf8mb4_0900_ai_ci`）
 - `osr_pyuser`（`localhost` 與 `127.0.0.1`，只給 DML）
 - 7 張 tables
-- 4 個角色 seed
+- 5 個角色 seed（含 guest）
 - 一組 transaction smoke test（執行後 rollback）
 
 完成後會印出 `osr_pyuser` 密碼一次，請保留下來，下一階段接入 Python 時會用到。腳本可重複執行，但重新執行會輪替 `osr_pyuser` 密碼。

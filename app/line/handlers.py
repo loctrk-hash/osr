@@ -9,6 +9,8 @@ from redis.asyncio import Redis
 
 from app.config import Settings
 from app.line.client import LineAPIError, LineClient
+from app.services.rich_menu_service import rich_menu_id_for_role
+from app.services.shop_user_service import ensure_shop_user
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,7 @@ async def handle_follow(
     line: LineClient,
     settings: Settings,
     event: dict[str, Any],
+    mysql_pool=None,
 ) -> None:
     user_id = (event.get("source") or {}).get("userId")
     if not user_id:
@@ -94,6 +97,29 @@ async def handle_follow(
         profile.get("displayName", ""),
     )
 
+    # Phase 1: ensure shopUserInfo in MySQL and link rich menu by role
+    if mysql_pool is not None:
+        try:
+            shop_user = await ensure_shop_user(
+                mysql_pool,
+                user_id,
+                profile.get("displayName"),
+            )
+            role = shop_user.get("defaultRole") or "guest"
+            rich_menu_id = rich_menu_id_for_role(settings, role)
+            if rich_menu_id:
+                try:
+                    await line.link_rich_menu(user_id, rich_menu_id)
+                    logger.info("linked rich menu for user=%s role=%s", user_id, role)
+                except (LineAPIError, httpx.HTTPError) as exc:
+                    logger.warning("failed to link rich menu for %s: %s", user_id, exc)
+            else:
+                logger.debug("no rich menu configured for role=%s (user=%s)", role, user_id)
+        except Exception:
+            logger.exception("failed to ensure/shop-user flow for user=%s", user_id)
+    else:
+        logger.warning("MySQL pool not available; skip shopUserInfo ensure for user=%s", user_id)
+
     reply_token = event.get("replyToken")
     if not reply_token:
         logger.warning("follow event has no replyToken (user=%s)", user_id)
@@ -110,19 +136,34 @@ async def handle_message(
     line: LineClient,
     settings: Settings,
     event: dict[str, Any],
+    mysql_pool=None,
 ) -> None:
     message = event.get("message") or {}
     if message.get("type") != "text":
         return
 
     text = str(message.get("text", "")).strip().lower()
+    user_id = (event.get("source") or {}).get("userId")
+
     if text not in TEST_COMMANDS:
         logger.debug("ignored message text (command=%r)", text[:20])
         return
 
-    user_id = (event.get("source") or {}).get("userId")
     if user_id:
-        await _store_user(redis, line, settings, user_id, follow_status="active")
+        profile = await _store_user(redis, line, settings, user_id, follow_status="active")
+        # Phase 1: ensure shop user and link rich menu on command interactions too (best-effort)
+        if mysql_pool is not None:
+            try:
+                shop_user = await ensure_shop_user(mysql_pool, user_id, profile.get("displayName"))
+                role = shop_user.get("defaultRole") or "guest"
+                rich_menu_id = rich_menu_id_for_role(settings, role)
+                if rich_menu_id:
+                    try:
+                        await line.link_rich_menu(user_id, rich_menu_id)
+                    except (LineAPIError, httpx.HTTPError) as exc:
+                        logger.warning("failed to link rich menu for %s: %s", user_id, exc)
+            except Exception:
+                logger.exception("failed to ensure shop user on message for user=%s", user_id)
 
     logger.info("test command received: command=%s user=%s", text, user_id)
 

@@ -12,6 +12,7 @@ from redis.asyncio import Redis
 from app.config import Settings, get_settings
 from app.deps import get_app_settings
 from app.line.client import LineClient
+from app.mysql import create_mysql_pool
 from app.redis_client import create_redis
 from app.routers import health, webhook
 from app.session import RedisSession, RedisSessionMiddleware, get_session
@@ -36,6 +37,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if not hasattr(app.state, "mysql_pool"):
+            app.state.mysql_pool = None
         if app.state.redis is None:
             app.state.redis = create_redis(settings)
         if app.state.line_client is None:
@@ -43,6 +46,14 @@ def create_app(
                 settings.line_channel_access_token,
                 settings.line_api_base_url,
             )
+        # MySQL pool (Phase 1)
+        if app.state.mysql_pool is None:
+            try:
+                app.state.mysql_pool = await create_mysql_pool(settings)
+                logger.info("connected to MySQL at %s:%s db=%s", settings.mysql_host, settings.mysql_port, settings.mysql_database)
+            except Exception:
+                logger.exception("cannot connect to MySQL at %s:%s", settings.mysql_host, settings.mysql_port)
+                app.state.mysql_pool = None
 
         try:
             await app.state.redis.ping()
@@ -67,6 +78,9 @@ def create_app(
 
         await app.state.line_client.aclose()
         await app.state.redis.aclose()
+        if getattr(app.state, "mysql_pool", None) is not None:
+            app.state.mysql_pool.close()
+            await app.state.mysql_pool.wait_closed()
 
     app = FastAPI(
         title="OSR LINE Webhook",

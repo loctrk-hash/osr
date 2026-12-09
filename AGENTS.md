@@ -4,10 +4,10 @@
 
 - Python 3.12 + FastAPI async 後端，作為 LINE Messaging API Webhook 接收端，預設監聽 `0.0.0.0:3030`。
 - Redis 用於使用者資料、Webhook 去重、follow 次數統計與瀏覽器 session；dev server 為 `127.0.0.1:6379`、無密碼。
-- MySQL 8.0 用於多店家登入架構的 schema（`osr_DB`）。目前只有 DB / DB user / tables 與 SQL 腳本，Python app 尚未接入 MySQL，也還沒有 ORM 或 Alembic。
+- MySQL 8.0（`osr_DB`）由 Python app 以 `aiomysql` 做最小整合（連線池；每連線設定 `SET time_zone = '+00:00'`）。Phase 1 已在 `follow`（及 `test`/`ping` 訊息）流程中以 `lineId` 查/建 `shopUserInfo`（新使用者預設 `defaultRole='guest'`，不寫入 `defaultShop/nickName`），並依 role 嘗試綁定 Rich Menu（需設定對應 `RICH_MENU_ID_*`）。尚未引入 ORM/Alembic。
 - 設定一律從 `.env` 讀取（`app/config.py`，pydantic-settings）。`.env` 不進 git；修改 `.env.example` 時請同步更新 `Readme.md`。
 - 對外 HTTPS 由 ngrok 提供，隧道指向 `localhost:3030`。
-- 已處理的 Webhook 事件：`follow`、`unfollow`、`message`；`message` 僅回應 `test` / `ping`，其他文字忽略。
+- 已處理的 Webhook 事件：`follow`、`unfollow`、`message`；`message` 僅回應 `test` / `ping`，其他文字忽略（且僅在該指令時觸發 shop user ensure/Rich Menu 綁定嘗試）。
 
 ## 常用指令
 
@@ -19,7 +19,7 @@ python3 -m venv .venv
 # 測試
 .venv/bin/pytest -q
 
-# 初始化 MySQL schema（需要 MySQL root 密碼；目前 app 尚未接入 MySQL）
+# 初始化 MySQL schema（需要 MySQL root 密碼）
 ./scripts/init_db.sh
 
 # 啟動 / 停止 / 重啟 / 狀態 / 看 log
@@ -50,13 +50,13 @@ curl -sS http://127.0.0.1:3030/healthz
 ## MySQL / osr_DB
 
 - Schema SQL 放在 `db/`，依序為 `00_create_database.sql`、`01_create_user.sql`、`02_schema.sql`、`03_seed_roles.sql`；說明在 `db/README.md`。
-- `scripts/init_db.sh` 會建立 `osr_DB`、`osr_pyuser`、7 張 tables、角色 seed，並執行 transaction smoke test 與權限檢查。可重複執行，但會輪替 `osr_pyuser` 密碼。
+- `scripts/init_db.sh` 會建立 `osr_DB`、`osr_pyuser`、7 張 tables、角色 seed（含 `guest`），並執行 transaction smoke test 與權限檢查。可重複執行，但會輪替 `osr_pyuser` 密碼。
 - `osr_pyuser` 只有 `SELECT / INSERT / UPDATE / DELETE`，沒有 DDL；schema 由 MySQL 管理員或未來的 migration 帳號處理。
 - 平台層 tables：`pfUserInfo`、`pfShopRole`、`pfRoleAuth`、`pfShopControl`。店家層 tables：`shopInfo`、`shopUserInfo`、`userShop`。
 - 平台層 tables 只有平台管理者會操作；店家層 tables 是多店家共用，店家操作不可修改 `shopId`。`shopId` 建立後視為不可變，應用層的 update DTO 不可暴露 `shopId`。
 - 識別碼欄位（`userId`、`lineId`、`shopId`、`roleId`、`programName`）使用 `ascii_bin`；FK 兩側的 charset / collation 必須完全一致。
 - `pfRoleAuth` 沒有 `roleName`；角色名稱一律 join `pfShopRole`。
-- `osr_DB` 的 `DATETIME` 以 UTC 儲存；每個 app 連線必須執行 `SET time_zone = '+00:00'`。
+- `osr_DB` 的 `DATETIME` 以 UTC 儲存；每個 app 連線必須執行 `SET time_zone = '+00:00'`（Python 端於連線池/查詢時設定）。
 - **不要**修改 MySQL global `time_zone` 或 `my.cnf` 的 `default-time-zone`，也不要更改作業系統時區。同一實例的 `Ledger1_DB` / `Ledger13_DB` 依賴 `Asia/Taipei (+08:00)`。
 - 初始平台管理者尚未建立；下一階段使用 Argon2，`pfUserInfo.userPasswd` 已預留 `VARCHAR(255)`。
-- 加入 MySQL 連線設定到 `.env.example` 時，請同步更新 `Readme.md`；目前尚未加入。
+- MySQL 連線與 Rich Menu 相關環境變數需同步維護於 `.env.example` 與 `Readme.md`。

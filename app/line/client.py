@@ -47,6 +47,13 @@ class LineClient:
         )
         self._raise_for_status(response)
 
+    async def link_rich_menu(self, user_id: str, rich_menu_id: str) -> None:
+        response = await self._client.post(
+            f"{self._base_url}/v2/bot/user/{user_id}/richmenu/{rich_menu_id}",
+            headers=self._headers,
+        )
+        self._raise_for_status(response)
+
     @staticmethod
     def _raise_for_status(response: httpx.Response) -> None:
         if response.is_success:
