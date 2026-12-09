@@ -8,7 +8,7 @@
 - 已建立 5 種角色 Rich Menu（guest / manager / FOH / cashier / host），定義在 `app/services/rich_menu_definitions.py`，圖片在 `assets/rich_menus/`，由 `scripts/rich_menu.py` 管理。guest 已設為全體預設 Rich Menu。
 - 設定一律從 `.env` 讀取（`app/config.py`，pydantic-settings）。`.env` 不進 git；修改 `.env.example` 時請同步更新 `Readme.md`。
 - 對外 HTTPS 由 ngrok 提供，隧道指向 `localhost:3030`。
-- 已處理的 Webhook 事件：`follow`、`unfollow`、`message`、`postback`；`message` 僅回應 `test` / `ping`，其他文字忽略（且僅在該指令時觸發 shop user ensure/Rich Menu 綁定嘗試）。`postback` 目前對 Rich Menu 項目回覆其選單文字。
+- 已處理的 Webhook 事件：`follow`、`unfollow`、`message`、`postback`；`message` 僅回應 `test` / `ping`，其他文字忽略。`follow` / `message`（所有文字）/ `postback` 皆會嘗試統一 ensure：更新 Redis 使用者紀錄，並在有 MySQL pool 時執行 `shopUserInfo` 的查/建（新建為 guest）與依 role 綁定 Rich Menu（best-effort）。`postback` 目前對 Rich Menu 項目回覆其選單文字。
 
 ## 常用指令
 

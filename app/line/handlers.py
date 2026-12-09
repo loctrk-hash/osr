@@ -98,14 +98,10 @@ async def handle_follow(
         profile.get("displayName", ""),
     )
 
-    # Phase 1: ensure shopUserInfo in MySQL and link rich menu by role
+    # Unified ensure + link rich menu
     if mysql_pool is not None:
         try:
-            shop_user = await ensure_shop_user(
-                mysql_pool,
-                user_id,
-                profile.get("displayName"),
-            )
+            shop_user = await ensure_shop_user(mysql_pool, user_id, profile.get("displayName"))
             role = shop_user.get("defaultRole") or "guest"
             rich_menu_id = rich_menu_id_for_role(settings, role)
             if rich_menu_id:
@@ -114,8 +110,6 @@ async def handle_follow(
                     logger.info("linked rich menu for user=%s role=%s", user_id, role)
                 except (LineAPIError, httpx.HTTPError) as exc:
                     logger.warning("failed to link rich menu for %s: %s", user_id, exc)
-            else:
-                logger.debug("no rich menu configured for role=%s (user=%s)", role, user_id)
         except Exception:
             logger.exception("failed to ensure/shop-user flow for user=%s", user_id)
     else:
@@ -146,13 +140,13 @@ async def handle_message(
     text = str(message.get("text", "")).strip().lower()
     user_id = (event.get("source") or {}).get("userId")
 
-    if text not in TEST_COMMANDS:
-        logger.debug("ignored message text (command=%r)", text[:20])
-        return
-
+    # Unified ensure on all message interactions (best-effort)
     if user_id:
-        profile = await _store_user(redis, line, settings, user_id, follow_status="active")
-        # Phase 1: ensure shop user and link rich menu on command interactions too (best-effort)
+        try:
+            profile = await _store_user(redis, line, settings, user_id, follow_status="active")
+        except Exception:
+            logger.exception("failed to store/fetch profile for message user=%s", user_id)
+            profile = {}
         if mysql_pool is not None:
             try:
                 shop_user = await ensure_shop_user(mysql_pool, user_id, profile.get("displayName"))
@@ -165,6 +159,10 @@ async def handle_message(
                         logger.warning("failed to link rich menu for %s: %s", user_id, exc)
             except Exception:
                 logger.exception("failed to ensure shop user on message for user=%s", user_id)
+
+    if text not in TEST_COMMANDS:
+        logger.debug("ignored message text (command=%r)", text[:20])
+        return
 
     logger.info("test command received: command=%s user=%s", text, user_id)
 
@@ -181,21 +179,37 @@ async def handle_message(
 
 
 async def handle_postback(
-    _redis: Redis,
+    redis: Redis,
     line: LineClient,
-    _settings: Settings,
+    settings: Settings,
     event: dict[str, Any],
-    _mysql_pool=None,
+    mysql_pool=None,
 ) -> None:
-    """Handle rich menu taps.
-
-    Phase 1: every menu item that has no implementation yet replies with its
-    own menu label (for example, tapping 訂單拍照 replies "訂單拍照").
-    """
+    """Handle rich menu taps."""
     postback = event.get("postback") or {}
     data = str(postback.get("data") or "")
     user_id = (event.get("source") or {}).get("userId")
     label = label_for_postback_data(data)
+
+    # Unified ensure on all interaction entries (best-effort)
+    if user_id:
+        try:
+            profile = await _store_user(redis, line, settings, user_id, follow_status="active")
+        except Exception:
+            logger.exception("failed to store/fetch profile for postback user=%s", user_id)
+            profile = {}
+        if mysql_pool is not None:
+            try:
+                shop_user = await ensure_shop_user(mysql_pool, user_id, profile.get("displayName"))
+                role = shop_user.get("defaultRole") or "guest"
+                rich_menu_id = rich_menu_id_for_role(settings, role)
+                if rich_menu_id:
+                    try:
+                        await line.link_rich_menu(user_id, rich_menu_id)
+                    except (LineAPIError, httpx.HTTPError) as exc:
+                        logger.warning("failed to link rich menu for %s: %s", user_id, exc)
+            except Exception:
+                logger.exception("failed to ensure shop user on postback for user=%s", user_id)
 
     if label is None:
         logger.debug("ignored postback data (user=%s)", user_id)

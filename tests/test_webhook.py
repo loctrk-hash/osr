@@ -168,7 +168,9 @@ async def test_other_message_is_ignored(client, fake_redis, line_client) -> None
 
     assert response.status_code == 200
     assert line_client.replies == []
-    assert await fake_redis.keys("test:user:*") == []
+    # Unified ensure: user interaction still updates Redis user record (no reply)
+    stored = await fake_redis.hgetall("test:user:Utestuser")
+    assert stored.get("user_id") == "Utestuser"
 
 
 async def test_duplicate_message_event_replies_once(client, line_client) -> None:
