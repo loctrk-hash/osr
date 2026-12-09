@@ -52,6 +52,8 @@ scripts/
 ├── dev.sh             # 啟動 / 停止 / log
 ├── init_db.sh         # 建立 osr_DB / osr_pyuser / tables
 ├── rich_menu.py       # 建立 / 列出 / 刪除 Rich Menu
+├── list_guests.py     # 列出待指派的 guest（Phase 2）
+├── onboard_new_shop.py # 新店開店＋指派 manager（Phase 2）
 └── simulate_follow.py # 送出帶簽章的測試事件
 tests/                 # pytest
 ```
@@ -92,6 +94,51 @@ LINE_CHANNEL_ACCESS_TOKEN=...
 curl -sS http://127.0.0.1:3030/healthz
 # {"status":"ok","redis":"ok"}
 ```
+
+## 常用指令
+
+```bash
+# 測試
+.venv/bin/pytest -q
+
+# 初始化 MySQL schema（需 MySQL 管理員密碼；會建立 osr_DB / osr_pyuser / tables / 角色 seed）
+./scripts/init_db.sh
+
+# 啟動 / 停止 / 重啟 / 狀態 / 看 log
+./scripts/dev.sh start
+./scripts/dev.sh stop
+./scripts/dev.sh restart
+./scripts/dev.sh status
+./scripts/dev.sh logs
+
+# 健康檢查
+curl -sS http://127.0.0.1:3030/healthz
+
+# 模擬 LINE follow 事件（需 .env 內有 LINE_CHANNEL_SECRET）
+.venv/bin/python scripts/simulate_follow.py
+
+# Rich Menu（建立前可先 --dry-run）
+.venv/bin/python scripts/rich_menu.py images
+.venv/bin/python scripts/rich_menu.py create --dry-run
+.venv/bin/python scripts/rich_menu.py create
+.venv/bin/python scripts/rich_menu.py list
+.venv/bin/python scripts/rich_menu.py delete --yes
+
+# Phase 2：列出待指派的 guest（找 owner 的 LINE uid）
+.venv/bin/python scripts/list_guests.py
+.venv/bin/python scripts/list_guests.py --limit 50
+
+# Phase 2：新店開店並把既有 guest 指派為 manager
+.venv/bin/python scripts/onboard_new_shop.py \
+  --owner-line-uid Uxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \
+  --shop-id shop001 \
+  --shop-name "範例店" \
+  --contact1 "聯絡人" \
+  [--boss-name "店主"] [--boss-tel "0912345678"] \
+  [--contact2 "備用聯絡"] [--shop-tel "02-12345678"] [--shop-addr "台北市..."]
+```
+
+`scripts/onboard_new_shop.py` 會在同一個 transaction 內：建立 `pfShopControl` 與 `shopInfo`、在 `userShop` 建立 `manager` 關聯，並依規則只在 `shopUserInfo.defaultShop/defaultRole` 皆為 NULL 時填入；若已有預設店家則不覆寫（多店情境請之後用切換店家功能）。執行後 owner 下次互動會重新讀取角色並綁定 manager Rich Menu（需已設定 `RICH_MENU_ID_MANAGER`）。
 
 ## 設定項目（`.env`）
 

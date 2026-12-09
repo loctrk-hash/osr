@@ -40,6 +40,10 @@ curl -sS http://127.0.0.1:3030/healthz
 .venv/bin/python scripts/rich_menu.py list
 .venv/bin/python scripts/rich_menu.py delete --yes
 
+# Phase 2：列出 guest / 新店開店並指派 manager
+.venv/bin/python scripts/list_guests.py
+.venv/bin/python scripts/onboard_new_shop.py --owner-line-uid U... --shop-id shop001 --shop-name "範例店" --contact1 "聯絡人"
+
 # 模擬 LINE follow 事件（需 .env 內有 LINE_CHANNEL_SECRET）
 .venv/bin/python scripts/simulate_follow.py
 ```
