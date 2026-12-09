@@ -15,8 +15,10 @@ class FakeLineClient:
     def __init__(self) -> None:
         self.profile_calls: list[str] = []
         self.replies: list[tuple[str, str]] = []
+        self.link_calls: list[tuple[str, str]] = []
         self.profile_error: Exception | None = None
         self.reply_error: Exception | None = None
+        self.link_error: Exception | None = None
 
     async def get_profile(self, user_id: str) -> dict[str, Any]:
         self.profile_calls.append(user_id)
@@ -33,6 +35,11 @@ class FakeLineClient:
         if self.reply_error:
             raise self.reply_error
         self.replies.append((reply_token, text))
+
+    async def link_rich_menu(self, user_id: str, rich_menu_id: str) -> None:
+        if self.link_error:
+            raise self.link_error
+        self.link_calls.append((user_id, rich_menu_id))
 
     async def aclose(self) -> None:
         return None
