@@ -129,6 +129,14 @@ curl -sS http://127.0.0.1:3030/healthz
 .venv/bin/python scripts/list_guests.py --limit 50
 
 # Phase 2：新店開店並把既有 guest 指派為 manager
+# 先加 --dry-run 只檢查前置條件、印出預計寫入內容（不會寫 DB）
+.venv/bin/python scripts/onboard_new_shop.py \
+  --owner-line-uid Uxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \
+  --shop-id shop001 \
+  --shop-name "範例店" \
+  --contact1 "聯絡人" \
+  --dry-run
+
 .venv/bin/python scripts/onboard_new_shop.py \
   --owner-line-uid Uxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \
   --shop-id shop001 \
@@ -139,6 +147,8 @@ curl -sS http://127.0.0.1:3030/healthz
 ```
 
 `scripts/onboard_new_shop.py` 會在同一個 transaction 內：建立 `pfShopControl` 與 `shopInfo`、在 `userShop` 建立 `manager` 關聯，並依規則只在 `shopUserInfo.defaultShop/defaultRole` 皆為 NULL 時填入；若已有預設店家則不覆寫（多店情境請之後用切換店家功能）。執行後 owner 下次互動會重新讀取角色並綁定 manager Rich Menu（需已設定 `RICH_MENU_ID_MANAGER`）。
+
+`--dry-run` 只驗證 owner 是否存在、`shopId` 是否重複、`manager` 角色是否存在，並列出預計的 `pfShopControl` / `shopInfo` / `userShop` / `defaultShop/defaultRole` 變更；確認無誤後再拿掉 `--dry-run` 執行真正寫入。
 
 ## 設定項目（`.env`）
 

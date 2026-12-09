@@ -16,6 +16,9 @@ Usage (from repo root):
     --contact1 "owner-contact" \\
     [--boss-name "..."] [--boss-tel "..."] [--contact2 "..."] [--shop-tel "..."] [--shop-addr "..."]
 
+Add --dry-run to only check preconditions and print planned writes; nothing is written
+(the transaction is rolled back before any INSERT/UPDATE).
+
 Requires .env with MYSQL_* set.
 """
 from __future__ import annotations
@@ -69,7 +72,43 @@ async def run(args: argparse.Namespace) -> int:
                         await conn.rollback()
                         return 1
 
-                    # 3) Create pfShopControl
+                    # 3) Ensure role 'manager' exists
+                    await cur.execute("SELECT roleId FROM pfShopRole WHERE roleId = 'manager' AND isActive = 1")
+                    if not await cur.fetchone():
+                        print("ERROR: pfShopRole 'manager' not found or inactive", file=sys.stderr)
+                        await conn.rollback()
+                        return 1
+
+                    # 4) Dry-run stops here: preconditions passed, nothing written
+                    if args.dry_run:
+                        print("[dry-run] Preconditions OK; no changes were written.")
+                        print(
+                            f"[dry-run] Would create pfShopControl shopId={args.shop_id} "
+                            f"shopName={args.shop_name!r} contact1={args.contact1!r}"
+                        )
+                        print(
+                            f"[dry-run] Would create shopInfo shopId={args.shop_id} "
+                            f"shopName={args.shop_name!r} tel={args.shop_tel!r} addr={args.shop_addr!r}"
+                        )
+                        print(
+                            f"[dry-run] Would ensure userShop for shopUserId={owner['id']} "
+                            f"shopId={args.shop_id} roleId='manager'"
+                        )
+                        if owner["defaultShop"] is None and owner["defaultRole"] is None:
+                            print(
+                                f"[dry-run] Would set shopUserInfo.defaultShop={args.shop_id!r} "
+                                "defaultRole='manager' (first join; rule 8b)"
+                            )
+                        else:
+                            print(
+                                f"[dry-run] Would NOT change shopUserInfo.defaultShop/defaultRole "
+                                f"(current defaultShop={owner['defaultShop']!r}, "
+                                f"defaultRole={owner['defaultRole']!r}; rule 8b)"
+                            )
+                        await conn.rollback()
+                        return 0
+
+                    # 5) Create pfShopControl
                     await cur.execute(
                         """
                         INSERT INTO pfShopControl (shopId, shopName, bossName, bossTel, contact1, contact2, isActive)
@@ -85,7 +124,7 @@ async def run(args: argparse.Namespace) -> int:
                         ),
                     )
 
-                    # 4) Create shopInfo
+                    # 6) Create shopInfo
                     await cur.execute(
                         """
                         INSERT INTO shopInfo (shopId, shopName, tel, addr, isActive)
@@ -94,14 +133,7 @@ async def run(args: argparse.Namespace) -> int:
                         (args.shop_id, args.shop_name, args.shop_tel, args.shop_addr),
                     )
 
-                    # 5) Ensure role 'manager' exists
-                    await cur.execute("SELECT roleId FROM pfShopRole WHERE roleId = 'manager' AND isActive = 1")
-                    if not await cur.fetchone():
-                        print("ERROR: pfShopRole 'manager' not found or inactive", file=sys.stderr)
-                        await conn.rollback()
-                        return 1
-
-                    # 6) Insert into userShop (if not exists)
+                    # 7) Insert into userShop (if not exists)
                     await cur.execute(
                         "SELECT id FROM userShop WHERE shopUserId = %s AND shopId = %s",
                         (owner["id"], args.shop_id),
@@ -117,7 +149,7 @@ async def run(args: argparse.Namespace) -> int:
                             (owner["id"], args.shop_id),
                         )
 
-                    # 7) Apply rule 8b
+                    # 8) Apply rule 8b
                     if owner["defaultShop"] is None and owner["defaultRole"] is None:
                         await cur.execute(
                             "UPDATE shopUserInfo SET defaultShop = %s, defaultRole = 'manager' WHERE id = %s",
@@ -154,6 +186,11 @@ def main() -> None:
     parser.add_argument("--contact2", default=None)
     parser.add_argument("--shop-tel", default=None, help="shopInfo.tel")
     parser.add_argument("--shop-addr", default=None, help="shopInfo.addr")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Only check preconditions and print planned writes; do not modify the database.",
+    )
     args = parser.parse_args()
     raise SystemExit(asyncio.run(run(args)))
 
