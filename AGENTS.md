@@ -40,7 +40,7 @@ curl -sS http://127.0.0.1:3030/healthz
 .venv/bin/python scripts/rich_menu.py list
 .venv/bin/python scripts/rich_menu.py delete --yes
 
-# Phase 2：列出 guest / 新店開店並指派 manager
+# Phase 2：列出 guest / 新店開店並指派 manager（無平台管理時的測試繞過）
 .venv/bin/python scripts/list_guests.py
 .venv/bin/python scripts/onboard_new_shop.py --owner-line-uid U... --shop-id shop001 --shop-name "範例店" --contact1 "聯絡人" --dry-run
 .venv/bin/python scripts/onboard_new_shop.py --owner-line-uid U... --shop-id shop001 --shop-name "範例店" --contact1 "聯絡人"
@@ -48,6 +48,8 @@ curl -sS http://127.0.0.1:3030/healthz
 # 模擬 LINE follow 事件（需 .env 內有 LINE_CHANNEL_SECRET）
 .venv/bin/python scripts/simulate_follow.py
 ```
+
+**測試多店切換（繞過平台管理）**：用 `onboard_new_shop.py` 把同一個 `lineId` 指派到多間店（每次不同 `shopId`），或手動在 DB 插入 `userShop`；重建 Rich Menu 後，該用戶點「切換店家」會出現 Quick Reply。
 
 ## 慣例
 

@@ -386,6 +386,46 @@ welcome
 
 這個指令不需要重新加入好友，適合快速確認 Webhook、Redis 與 Reply API 是否正常。其他訊息目前不會回覆。
 
+### 測試多店切換（平台管理未開發時的繞過方式）
+
+目前**無平台管理程式**，無法在 Web 建店或指派店長；可用以下方式測試：
+
+1. **建立測試店並指派現有 guest 為 manager**
+   ```bash
+   .venv/bin/python scripts/list_guests.py
+   .venv/bin/python scripts/onboard_new_shop.py \
+     --owner-line-uid Uxxxx... \
+     --shop-id shop001 \
+     --shop-name "測試店" \
+     --contact1 "測試聯絡人" \
+     --dry-run
+   .venv/bin/python scripts/onboard_new_shop.py \
+     --owner-line-uid Uxxxx... \
+     --shop-id shop001 \
+     --shop-name "測試店" \
+     --contact1 "測試聯絡人"
+   ```
+   執行後，該用戶下次互動（`test`/`ping`/任何已統一 ensure 的入口）會綁定 manager Rich Menu（需先設定 `RICH_MENU_ID_MANAGER` 並重建 Rich Menu）。
+
+2. **重建 Rich Menu（含「切換店家」）**
+   ```bash
+   .venv/bin/python scripts/rich_menu.py images
+   .venv/bin/python scripts/rich_menu.py create
+   ```
+
+3. **產生邀請碼（暫時用 SQL 插入）**
+   ```sql
+   INSERT INTO shopGuestInvite (shopId, inviterLineId, inviteCode, expiredAt, requestedRoleId, state)
+   VALUES ('shop001', 'Uxxxx...', 'TESTCODE8', UTC_TIMESTAMP() + INTERVAL 7 DAY, 'FOH', 'awaiting_guest');
+   ```
+   然後用 guest 帳號在 LINE 輸入邀請碼完成加入流程。
+
+4. **測試切換店家**
+   - 讓同一 `lineId` 在 `userShop` 中有多筆不同 `shopId` 的記錄（重複步驟 1 為另一間店，或用 SQL 插入）
+   - 在 LINE 點擊「切換店家」→ 出現 Quick Reply 清單 → 選擇目標店家 → 確認切換成功、Rich Menu 依新角色更新
+
+**注意**：`RICH_MENU_ID_MANAGER` 等需已設定，且重建 Rich Menu 會使既有 per-user 綁定失效，使用者需再次互動以重新綁定。
+
 ## Redis 資料
 
 | Key | 型別 | 內容 |
