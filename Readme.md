@@ -198,13 +198,13 @@ Rich Menu 的唯一定義在 `app/services/rich_menu_definitions.py`，圖片由
 | 角色 | 可點選項目（3 欄 × 2 列，其餘空白） |
 |---|---|
 | `guest` | 輸入邀請碼、掃描 QRcode |
-| `manager` | 進入店內、訂單拍照、修改訂單 |
-| `FOH` | 進入店內、訂單拍照、修改訂單 |
-| `cashier` | 進入店內、結帳 |
-| `host` | 進入店內、訂單拍照、修改訂單 |
+| `manager` | 進入店內、訂單拍照、切換店家 |
+| `FOH` | 進入店內、訂單拍照、切換店家 |
+| `cashier` | 進入店內、結帳、切換店家 |
+| `host` | 進入店內、訂單拍照、切換店家 |
 
 - `進入店內` 是 URI action，開啟 `SHOP_WEB_BASE_URL`。
-- 其他項目使用 postback（`osr:rm:<key>`）。目前尚未實作對應工作時，Webhook 會直接回覆該項目的文字，例如點「訂單拍照」會回覆 `訂單拍照`。
+- 其他項目使用 postback（`osr:rm:<key>`）。目前尚未實作的項目（如「訂單拍照」、「結帳」）會由 Webhook 回覆該項目文字；「切換店家」會以 Quick Reply 顯示可切換店家清單，選擇後更新 `defaultShop/defaultRole` 並重新綁定 Rich Menu。
 - `SHOP_WEB_BASE_URL` 為空時，「進入店內」也會退回 postback 並回覆 `進入店內`。
 
 ### 建立與管理

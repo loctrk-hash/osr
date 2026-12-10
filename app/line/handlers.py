@@ -14,9 +14,14 @@ from app.services.invite_service import InviteError
 from app.services.rich_menu_definitions import (
     label_for_postback_data,
     postback_data,
+    POSTBACK_PREFIX,
 )
 from app.services.rich_menu_service import rich_menu_id_for_role
-from app.services.shop_user_service import ensure_shop_user
+from app.services.shop_user_service import (
+    ensure_shop_user,
+    list_user_shops,
+    switch_default_shop,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -455,6 +460,90 @@ async def handle_postback(
             "掃描 QRcode 尚未開放，請改用「輸入邀請碼」。",
             user_id,
         )
+        return
+
+    if data == postback_data("switch_shop"):
+        if not user_id:
+            logger.warning("switch-shop postback has no userId")
+            return
+        if mysql_pool is None:
+            await _reply_text(line, reply_token, "系統暫時無法切換店家，請稍後再試。", user_id)
+            return
+        try:
+            shops = await list_user_shops(mysql_pool, user_id)
+        except Exception:
+            logger.exception("failed to list user shops for %s", user_id)
+            await _reply_text(line, reply_token, "無法取得店家清單，請稍後再試。", user_id)
+            return
+        if not shops:
+            await _reply_text(line, reply_token, "您尚未加入任何店家。", user_id)
+            return
+        # Build quick reply
+        items = []
+        for shop in shops[:13]:  # LINE quick reply max 13
+            shop_id = shop["shopId"]
+            shop_name = shop.get("shopName") or shop_id
+            role_id = shop.get("roleId") or ""
+            label = f"{shop_name} ({role_id})" if role_id else shop_name
+            items.append({
+                "type": "action",
+                "action": {
+                    "type": "postback",
+                    "label": label[:20],  # LINE quick reply label limit
+                    "data": f"{POSTBACK_PREFIX}switch_shop:confirm:{shop_id}",
+                    "displayText": f"切換至 {shop_name}",
+                },
+            })
+        if not reply_token:
+            logger.warning("postback event has no replyToken (user=%s)", user_id)
+            return
+        try:
+            await line.reply_messages(
+                reply_token,
+                [
+                    {
+                        "type": "text",
+                        "text": "請選擇要切換的店家：",
+                        "quickReply": {"items": items},
+                    }
+                ],
+            )
+        except (LineAPIError, httpx.HTTPError) as exc:
+            logger.warning("failed to send switch shop reply to %s: %s", user_id, exc)
+        return
+
+    if data.startswith(f"{POSTBACK_PREFIX}switch_shop:confirm:"):
+        if not user_id:
+            logger.warning("switch-shop confirm has no userId")
+            return
+        if mysql_pool is None:
+            await _reply_text(line, reply_token, "系統暫時無法切換店家，請稍後再試。", user_id)
+            return
+        target_shop_id = data[len(f"{POSTBACK_PREFIX}switch_shop:confirm:"):]
+        try:
+            updated = await switch_default_shop(mysql_pool, user_id, target_shop_id)
+        except Exception:
+            logger.exception("failed to switch default shop for %s to %s", user_id, target_shop_id)
+            await _reply_text(line, reply_token, "切換店家失敗，請稍後再試。", user_id)
+            return
+        if not updated:
+            await _reply_text(line, reply_token, "切換失敗：您未加入該店家或店家不存在。", user_id)
+            return
+        # Re-link rich menu
+        role = updated.get("defaultRole") or "guest"
+        rich_menu_id = rich_menu_id_for_role(settings, role)
+        if rich_menu_id:
+            try:
+                await line.link_rich_menu(user_id, rich_menu_id)
+            except (LineAPIError, httpx.HTTPError) as exc:
+                logger.warning("failed to link rich menu after switch for %s: %s", user_id, exc)
+        await _reply_text(
+            line,
+            reply_token,
+            f"已切換至店家 {target_shop_id}（角色：{role}）。",
+            user_id,
+        )
+        logger.info("switched shop for user=%s to %s role=%s", user_id, target_shop_id, role)
         return
 
     if label is None:

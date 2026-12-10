@@ -26,10 +26,10 @@ from tests.utils import (
 def test_menu_specs_have_expected_items() -> None:
     expected = {
         "guest": ["輸入邀請碼", "掃描 QRcode"],
-        "manager": ["進入店內", "訂單拍照", "修改訂單"],
-        "foh": ["進入店內", "訂單拍照", "修改訂單"],
-        "cashier": ["進入店內", "結帳"],
-        "host": ["進入店內", "訂單拍照", "修改訂單"],
+        "manager": ["進入店內", "訂單拍照", "切換店家"],
+        "foh": ["進入店內", "訂單拍照", "切換店家"],
+        "cashier": ["進入店內", "結帳", "切換店家"],
+        "host": ["進入店內", "訂單拍照", "切換店家"],
     }
 
     assert {spec.role for spec in MENU_SPECS} == set(expected)
@@ -71,8 +71,9 @@ def test_guest_and_cashier_payloads_leave_unused_cells_blank() -> None:
     ]
 
     cashier = build_rich_menu_payload(spec_for_role("cashier"))
-    assert len(cashier["areas"]) == 2
+    assert len(cashier["areas"]) == 3
     assert cashier["areas"][1]["action"]["data"] == postback_data("checkout")
+    assert cashier["areas"][2]["action"]["data"] == postback_data("switch_shop")
 
 
 def test_enter_shop_uses_uri_when_configured() -> None:

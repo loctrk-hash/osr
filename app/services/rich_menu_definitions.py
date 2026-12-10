@@ -87,6 +87,11 @@ def _snap_order(row: int, column: int) -> MenuItemSpec:
 def _edit_order(row: int, column: int) -> MenuItemSpec:
     return _item("edit_order", "修改訂單", row, column)
 
+
+def _switch_shop(row: int, column: int) -> MenuItemSpec:
+    return _item("switch_shop", "切換店家", row, column)
+
+
 MENU_SPECS: tuple[RichMenuSpec, ...] = (
     RichMenuSpec(
         role="guest",
@@ -106,7 +111,7 @@ MENU_SPECS: tuple[RichMenuSpec, ...] = (
         items=(
             _enter_shop(0, 0),
             _snap_order(0, 1),
-            _edit_order(0, 2),
+            _switch_shop(0, 2),
         ),
     ),
     RichMenuSpec(
@@ -117,7 +122,7 @@ MENU_SPECS: tuple[RichMenuSpec, ...] = (
         items=(
             _enter_shop(0, 0),
             _snap_order(0, 1),
-            _edit_order(0, 2),
+            _switch_shop(0, 2),
         ),
     ),
     RichMenuSpec(
@@ -128,6 +133,7 @@ MENU_SPECS: tuple[RichMenuSpec, ...] = (
         items=(
             _enter_shop(0, 0),
             _item("checkout", "結帳", 0, 1),
+            _switch_shop(0, 2),
         ),
     ),
     RichMenuSpec(
@@ -138,11 +144,10 @@ MENU_SPECS: tuple[RichMenuSpec, ...] = (
         items=(
             _enter_shop(0, 0),
             _snap_order(0, 1),
-            _edit_order(0, 2),
+            _switch_shop(0, 2),
         ),
     ),
 )
-
 SPECS_BY_ROLE: dict[str, RichMenuSpec] = {spec.role.lower(): spec for spec in MENU_SPECS}
 
 _ITEMS_BY_KEY: dict[str, MenuItemSpec] = {}

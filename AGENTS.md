@@ -57,7 +57,7 @@ curl -sS http://127.0.0.1:3030/healthz
 - 新增事件處理請放在 `app/line/handlers.py`；Webhook 路由只負責驗簽、去重與分派。
 - Rich Menu 的 area、label、postback key 集中在 `app/services/rich_menu_definitions.py`，不要在其他地方硬寫 bounds 或重複定義。
 - Rich Menu 圖片上傳必須使用 `LINE_API_DATA_BASE_URL`（`https://api-data.line.me`）；一般 Messaging API 使用 `LINE_API_BASE_URL`。
-- Rich Menu 尚未實作的項目由 `handle_postback()` 回覆選單文字；新增功能時在 handler 補上處理，不要改回 message action。
+- Rich Menu 尚未實作的項目由 `handle_postback()` 回覆選單文字；「切換店家」使用 Quick Reply（`osr:rm:switch_shop` / `osr:rm:switch_shop:confirm:*`）在 `app/line/handlers.py` 處理。新增功能時在 handler 補上處理，不要改回 message action。
 - 重建 Rich Menu 會使既有 per-user 綁定失效；變更選單後需讓使用者重新觸發 follow / `test` / `ping`，或日後實作批次 relink。
 - `SHOP_WEB_BASE_URL` 為空時，「進入店內」會退回 postback 並回覆文字；設定網址後需重新執行 `scripts/rich_menu.py create`。
 - profile 查詢、回覆訊息等背景工作使用 `BackgroundTasks`，避免阻塞 Webhook 回應；這類工作屬於 best-effort，遺失時可重送事件。

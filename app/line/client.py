@@ -39,12 +39,15 @@ class LineClient:
         return response.json()
 
     async def reply_text(self, reply_token: str, text: str) -> None:
+        await self.reply_messages(reply_token, [{"type": "text", "text": text}])
+
+    async def reply_messages(self, reply_token: str, messages: list[dict]) -> None:
         response = await self._client.post(
             f"{self._base_url}/v2/bot/message/reply",
             headers=self._headers,
             json={
                 "replyToken": reply_token,
-                "messages": [{"type": "text", "text": text}],
+                "messages": messages,
             },
         )
         self._raise_for_status(response)
