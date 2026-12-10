@@ -3,7 +3,7 @@
 這個目錄建立 OSR 多店家登入架構的 MySQL schema。資料表刻意分成兩層：
 
 - **平台層**：`pfUserInfo`、`pfShopRole`、`pfRoleAuth`、`pfShopControl`
-- **店家層**：`shopInfo`、`shopUserInfo`、`userShop`
+- **店家層**：`shopInfo`、`shopUserInfo`、`userShop`、`shopGuestInvite`
 
 平台層由平台管理者維護；店家層是多店家共用，店家操作不可修改 `shopId`。`shopId` 建立後視為不可變，目前由應用層禁止 UPDATE。
 
@@ -19,8 +19,8 @@
 
 1. 建立 `osr_DB`（`utf8mb4 / utf8mb4_0900_ai_ci`）。
 2. 建立 `osr_pyuser`（`localhost` 與 `127.0.0.1`），只給 DML。
-3. 建立 7 張 tables。
-4. 寫入 4 個角色 seed。
+3. 建立 8 張 tables。
+4. 寫入 5 個角色 seed（含 `guest`）。
 5. 用 transaction 插入一組測試資料後 `ROLLBACK`，驗證 FK 與 unique。
 6. 驗證 table 數量、角色數量、DB charset、app user 可 DML 但不可 DDL。
 7. 印出 `osr_pyuser` 密碼一次，供下一階段寫入 `.env`。
@@ -117,12 +117,13 @@ mysql -u osr_pyuser -p -e "SET time_zone='+00:00'; SELECT @@session.time_zone, N
 | Table | 用途 |
 |---|---|
 | `pfUserInfo` | 平台管理者；支援帳密與 LINE 登入 |
-| `pfShopRole` | 店家角色目錄（manager / FOH / cashier / host） |
+| `pfShopRole` | 店家角色目錄（guest / manager / FOH / cashier / host） |
 | `pfRoleAuth` | 角色可執行哪些程式 |
 | `pfShopControl` | 店家控制資料（平台維護） |
 | `shopInfo` | 店家資訊（1:1 對應 `pfShopControl`） |
 | `shopUserInfo` | 店家員工資料與預設店家/角色 |
 | `userShop` | 員工所屬店家；一人可在多店，每店一個角色 |
+| `shopGuestInvite` | 訪客加入店家的邀請碼與店長審核狀態 |
 
 `pfShopRole.roleId`、`pfShopControl.shopId`、`pfUserInfo.userId`、`lineId`、`programName` 使用 `ascii_bin`，其餘文字使用 `utf8mb4_0900_ai_ci`。
 

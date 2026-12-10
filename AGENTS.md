@@ -4,11 +4,11 @@
 
 - Python 3.12 + FastAPI async 後端，作為 LINE Messaging API Webhook 接收端，預設監聽 `0.0.0.0:3030`。
 - Redis 用於使用者資料、Webhook 去重、follow 次數統計與瀏覽器 session；dev server 為 `127.0.0.1:6379`、無密碼。
-- MySQL 8.0（`osr_DB`）由 Python app 以 `aiomysql` 做最小整合（連線池；每連線設定 `SET time_zone = '+00:00'`）。Phase 1 已在 `follow`（及 `test`/`ping` 訊息）流程中以 `lineId` 查/建 `shopUserInfo`（新使用者預設 `defaultRole='guest'`，不寫入 `defaultShop/nickName`），並依 role 嘗試綁定 Rich Menu（需設定對應 `RICH_MENU_ID_*`）。尚未引入 ORM/Alembic。
-- 已建立 5 種角色 Rich Menu（guest / manager / FOH / cashier / host），定義在 `app/services/rich_menu_definitions.py`，圖片在 `assets/rich_menus/`，由 `scripts/rich_menu.py` 管理。guest 已設為全體預設 Rich Menu。
+- MySQL 8.0（`osr_DB`）由 Python app 以 `aiomysql` 做最小整合（連線池；每連線設定 `SET time_zone = '+00:00'`）。Phase 1 已在 `follow`/訊息/postback 統一 ensure 中查/建 `shopUserInfo`（新使用者預設 `defaultRole='guest'`），並依 role 綁定 Rich Menu。Phase 3 提供邀請碼加入店家（Bot 互動流程）與店長審核 API（LIFF access token 驗證）。尚未引入 ORM/Alembic。
+- 已建立 5 種角色 Rich Menu（guest / manager / FOH / cashier / host），定義在 `app/services/rich_menu_definitions.py`，圖片在 `assets/rich_menus/`，由 `scripts/rich_menu.py` 管理。guest 為全體預設 Rich Menu；guest 選單含「輸入邀請碼」「掃描 QRcode」（掃描尚未開放）。
 - 設定一律從 `.env` 讀取（`app/config.py`，pydantic-settings）。`.env` 不進 git；修改 `.env.example` 時請同步更新 `Readme.md`。
 - 對外 HTTPS 由 ngrok 提供，隧道指向 `localhost:3030`。
-- 已處理的 Webhook 事件：`follow`、`unfollow`、`message`、`postback`；`message` 僅回應 `test` / `ping`，其他文字忽略。`follow` / `message`（所有文字）/ `postback` 皆會嘗試統一 ensure：更新 Redis 使用者紀錄，並在有 MySQL pool 時執行 `shopUserInfo` 的查/建（新建為 guest）與依 role 綁定 Rich Menu（best-effort）。`postback` 目前對 Rich Menu 項目回覆其選單文字。
+- Webhook 事件：`follow`、`unfollow`、`message`、`postback`。`message` 會先處理邀請碼對話（若進行中）或回覆 `test` / `ping`；其他文字忽略。`follow` / `message` / `postback` 皆會統一 ensure（best-effort）。`postback` 處理 `osr:rm:invite_code`、`osr:rm:scan_qr` 及其他選單項目的回覆。
 
 ## 常用指令
 
@@ -68,13 +68,22 @@ curl -sS http://127.0.0.1:3030/healthz
 ## MySQL / osr_DB
 
 - Schema SQL 放在 `db/`，依序為 `00_create_database.sql`、`01_create_user.sql`、`02_schema.sql`、`03_seed_roles.sql`；說明在 `db/README.md`。
-- `scripts/init_db.sh` 會建立 `osr_DB`、`osr_pyuser`、7 張 tables、角色 seed（含 `guest`），並執行 transaction smoke test 與權限檢查。可重複執行，但會輪替 `osr_pyuser` 密碼。
+- `scripts/init_db.sh` 會建立 `osr_DB`、`osr_pyuser`、8 張 tables、角色 seed（含 `guest`），並執行 transaction smoke test 與權限檢查。可重複執行，但會輪替 `osr_pyuser` 密碼。
 - `osr_pyuser` 只有 `SELECT / INSERT / UPDATE / DELETE`，沒有 DDL；schema 由 MySQL 管理員或未來的 migration 帳號處理。
-- 平台層 tables：`pfUserInfo`、`pfShopRole`、`pfRoleAuth`、`pfShopControl`。店家層 tables：`shopInfo`、`shopUserInfo`、`userShop`。
+- 平台層 tables：`pfUserInfo`、`pfShopRole`、`pfRoleAuth`、`pfShopControl`。店家層 tables：`shopInfo`、`shopUserInfo`、`userShop`、`shopGuestInvite`。
 - 平台層 tables 只有平台管理者會操作；店家層 tables 是多店家共用，店家操作不可修改 `shopId`。`shopId` 建立後視為不可變，應用層的 update DTO 不可暴露 `shopId`。
 - 識別碼欄位（`userId`、`lineId`、`shopId`、`roleId`、`programName`）使用 `ascii_bin`；FK 兩側的 charset / collation 必須完全一致。
 - `pfRoleAuth` 沒有 `roleName`；角色名稱一律 join `pfShopRole`。
 - `osr_DB` 的 `DATETIME` 以 UTC 儲存；每個 app 連線必須執行 `SET time_zone = '+00:00'`（Python 端於連線池/查詢時設定）。
 - **不要**修改 MySQL global `time_zone` 或 `my.cnf` 的 `default-time-zone`，也不要更改作業系統時區。同一實例的 `Ledger1_DB` / `Ledger13_DB` 依賴 `Asia/Taipei (+08:00)`。
 - 初始平台管理者尚未建立；下一階段使用 Argon2，`pfUserInfo.userPasswd` 已預留 `VARCHAR(255)`。
-- MySQL 連線與 Rich Menu 相關環境變數需同步維護於 `.env.example` 與 `Readme.md`。
+- MySQL 連線與 Rich Menu / 邀請碼相關環境變數需同步維護於 `.env.example` 與 `Readme.md`。
+
+## 邀請碼（Phase 3）
+
+- `shopGuestInvite.state`：`awaiting_guest` → `submitted` → `approved | rejected`。
+- 建立邀請碼時由店長指定 `requestedRoleId`；核准時可改選最終 `roleId`（`POST /api/owner/invites/{id}/approve`）。
+- 核准時 `nickName` 僅在 `shopUserInfo.nickName` 為 NULL 時填入，不覆寫既有值；`defaultShop/defaultRole` 僅在兩者皆為 NULL 時設定（規則 8b）。
+- 店長 Web API 使用 LIFF access token（`Authorization: Bearer ...`），後端呼叫 `GET https://api.line.me/v2/profile` 解析 lineId，再驗證該店家 manager 權限。
+- LINE 對話狀態存 Redis，key 為 `{REDIS_PREFIX}invite_conv:{lineUserId}`（Hash），包含 `step`、`code`、`nickname`；TTL 由 `INVITE_CONVERSATION_TTL_SECONDS` 控制。
+- guest「掃描 QRcode」目前回覆「尚未開放」（Phase 3B）。

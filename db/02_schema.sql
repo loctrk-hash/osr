@@ -125,6 +125,44 @@ CREATE TABLE IF NOT EXISTS shopUserInfo (
     ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Guest invitations used to join a shop (Phase 3).
+-- State machine: awaiting_guest -> submitted -> approved | rejected.
+-- requestedRoleId is chosen by the owner when creating the code; roleId is the
+-- final role chosen at approval time (may differ from requestedRoleId).
+CREATE TABLE IF NOT EXISTS shopGuestInvite (
+  id               INT NOT NULL AUTO_INCREMENT,
+  shopId           VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  inviterLineId    VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  inviteCode       VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  expiredAt        DATETIME NOT NULL,
+  guestLineId      VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL,
+  guestNickName    VARCHAR(64) NULL DEFAULT NULL,
+  guestDescription VARCHAR(255) NULL DEFAULT NULL,
+  state            VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'awaiting_guest',
+  requestedRoleId  VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  roleId           VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL,
+  submittedAt      DATETIME NULL DEFAULT NULL,
+  reviewedAt       DATETIME NULL DEFAULT NULL,
+  reviewedByLineId VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL,
+  reviewNote       VARCHAR(255) NULL DEFAULT NULL,
+  createdAt        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updatedAt        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_shopGuestInvite_inviteCode (inviteCode),
+  KEY idx_shopGuestInvite_shop_state (shopId, state),
+  KEY idx_shopGuestInvite_inviter_state (inviterLineId, state),
+  KEY idx_shopGuestInvite_guest (guestLineId),
+  CONSTRAINT fk_shopGuestInvite_shop
+    FOREIGN KEY (shopId) REFERENCES pfShopControl (shopId)
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
+  CONSTRAINT fk_shopGuestInvite_requestedRole
+    FOREIGN KEY (requestedRoleId) REFERENCES pfShopRole (roleId)
+    ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_shopGuestInvite_role
+    FOREIGN KEY (roleId) REFERENCES pfShopRole (roleId)
+    ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- A staff member may work at more than one shop. One role per shop.
 CREATE TABLE IF NOT EXISTS userShop (
   id         INT NOT NULL AUTO_INCREMENT,

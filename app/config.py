@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # Opened by the "進入店內" rich menu item. Empty -> reply with the item label.
     shop_web_base_url: str = ""
 
+    # Guest invitations (Phase 3)
+    invite_code_ttl_days: int = 7
+    invite_code_length: int = 8
+    invite_conversation_ttl_seconds: int = 600
+
     @field_validator("redis_prefix")
     @classmethod
     def normalize_redis_prefix(cls, value: str) -> str:

@@ -88,16 +88,20 @@ INSERT INTO shopUserInfo (lineId, nickName, defaultShop, defaultRole)
 INSERT INTO userShop (shopUserId, shopId, roleId)
   VALUES (LAST_INSERT_ID(),
           '00000000000000000000000000000001', 'manager');
+INSERT INTO shopGuestInvite
+        (shopId, inviterLineId, inviteCode, expiredAt, requestedRoleId, state)
+  VALUES ('00000000000000000000000000000001', 'Utest_script_smoke', 'SMOKEINV',
+          UTC_TIMESTAMP() + INTERVAL 7 DAY, 'manager', 'awaiting_guest');
 ROLLBACK;
 SQL
 
 echo "==> verifying schema"
 TABLE_COUNT="$(mysql_admin -N -B -e \
   "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}';")"
-[[ "$TABLE_COUNT" == "7" ]] || die "expected 7 tables in $DB_NAME, found $TABLE_COUNT"
+[[ "$TABLE_COUNT" == "8" ]] || die "expected 8 tables in $DB_NAME, found $TABLE_COUNT"
 
 ROLE_COUNT="$(mysql_admin -N -B -e "SELECT COUNT(*) FROM ${DB_NAME}.pfShopRole;")"
-[[ "$ROLE_COUNT" == "4" ]] || die "expected 4 seeded roles, found $ROLE_COUNT"
+[[ "$ROLE_COUNT" == "5" ]] || die "expected 5 seeded roles, found $ROLE_COUNT"
 
 DB_CHARSET="$(mysql_admin -N -B -e \
   "SELECT CONCAT(default_character_set_name, '/', default_collation_name) FROM information_schema.schemata WHERE schema_name='${DB_NAME}';")"

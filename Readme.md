@@ -2,7 +2,7 @@
 
 以 Python async 建立的 LINE Messaging API Webhook 後端。使用者加入官方帳號（follow）後，會收到 `welcome` 訊息；在聊天室傳送 `test` 或 `ping` 可取得目前時間與 `welcome`。使用者資料、Webhook 去重紀錄、follow 次數與瀏覽器 session 都存在 Redis。
 
-另外提供多店家登入架構的 MySQL schema（`osr_DB`）。目前是初始建置階段：DB、DB user、7 張 tables 與 SQL 腳本已完成，Python app 已接入 MySQL 最小讀寫。
+另外提供多店家登入架構的 MySQL schema（`osr_DB`）。目前是初始建置階段：DB、DB user、8 張 tables 與 SQL 腳本已完成，Python app 已接入 MySQL 最小讀寫，並實作邀請碼加入店家與店長 Web 審核 API（Phase 3）。
 
 依角色提供 5 種 Rich Menu（guest / manager / FOH / cashier / host），由 `scripts/rich_menu.py` 建立與管理。尚未實作的選單項目會由 Webhook 回覆該項目文字。
 
@@ -36,9 +36,12 @@ app/
 │   ├── rich_menu_definitions.py  # 5 種 Rich Menu 的單一定義
 │   ├── rich_menu_image.py        # Pillow 圖片產生
 │   ├── rich_menu_service.py      # role -> Rich Menu ID
-│   └── shop_user_service.py      # shopUserInfo 查/建
+│   ├── shop_user_service.py      # shopUserInfo 查/建
+│   ├── invite_service.py         # 邀請碼建立/提交/審核（Phase 3）
+│   └── web_auth.py               # LIFF access token -> lineId（Phase 3）
 └── routers/
     ├── webhook.py     # POST /webhook
+    ├── owner_invites.py # 店長邀請碼審核 API（Phase 3）
     └── health.py      # GET /healthz
 assets/
 └── rich_menus/        # 5 張 2500x1686 PNG（可替換設計）
@@ -180,6 +183,9 @@ curl -sS http://127.0.0.1:3030/healthz
 | `RICH_MENU_ID_CASHIER` | 空 | cashier 角色對應的 Rich Menu ID |
 | `RICH_MENU_ID_HOST` | 空 | host 角色對應的 Rich Menu ID |
 | `SHOP_WEB_BASE_URL` | 空 | 「進入店內」開啟的網址；空值時改為回覆「進入店內」 |
+| `INVITE_CODE_TTL_DAYS` | `7` | 邀請碼有效天數（建立時可另行指定） |
+| `INVITE_CODE_LENGTH` | `8` | 邀請碼長度（字母不含 0/O/1/I） |
+| `INVITE_CONVERSATION_TTL_SECONDS` | `600` | LINE 邀請碼對話狀態 TTL（秒） |
 
 `.env` 已被 `.gitignore` 忽略，請勿提交。
 
@@ -246,7 +252,7 @@ MySQL schema 由 `db/` 下的 SQL 腳本建立與管理；Python app 以 `aiomys
 
 - `osr_DB`（`utf8mb4 / utf8mb4_0900_ai_ci`）
 - `osr_pyuser`（`localhost` 與 `127.0.0.1`，只給 DML）
-- 7 張 tables
+- 8 張 tables
 - 5 個角色 seed（含 guest）
 - 一組 transaction smoke test（執行後 rollback）
 
@@ -257,12 +263,13 @@ MySQL schema 由 `db/` 下的 SQL 腳本建立與管理；Python app 以 `aiomys
 | Table | 用途 |
 |---|---|
 | `pfUserInfo` | 平台管理者；支援帳密與 LINE 登入 |
-| `pfShopRole` | 店家角色目錄（manager / FOH / cashier / host） |
+| `pfShopRole` | 店家角色目錄（guest / manager / FOH / cashier / host） |
 | `pfRoleAuth` | 角色可執行哪些程式 |
 | `pfShopControl` | 店家控制資料（平台維護） |
 | `shopInfo` | 店家資訊（1:1 對應 `pfShopControl`） |
 | `shopUserInfo` | 店家員工資料與預設店家/角色 |
 | `userShop` | 員工所屬店家；一人可在多店，每店一個角色 |
+| `shopGuestInvite` | 訪客加入店家的邀請碼、提交資料與店長審核狀態 |
 
 平台層 tables 只有平台管理者會操作；店家層 tables 是多店家共用，店家操作不可修改 `shopId`。`shopId` 建立後視為不可變，目前由應用層禁止 UPDATE。
 
@@ -320,15 +327,53 @@ curl -s http://127.0.0.1:4040/api/tunnels
 | POST | `/webhook` | 接收 LINE 事件；簽章錯誤回 `403` |
 | GET | `/healthz` | 檢查 app 與 Redis |
 | GET | `/` | 狀態頁，第一次造訪會建立 Redis session |
+| GET | `/api/owner/invites/pending` | 店長待審清單（`submitted`） |
+| GET | `/api/owner/invites/codes` | 店長已建立、尚未使用的邀請碼 |
+| POST | `/api/owner/invites` | 建立邀請碼；body `{"shopId": "...", "roleId": "..."}` |
+| POST | `/api/owner/invites/{id}/approve` | 核准；body `{"roleId": "..."}`（可與建立時不同） |
+| POST | `/api/owner/invites/{id}/reject` | 拒絕；body `{"reason": "..."}`（選填） |
+
+店長 API 一律需要 LIFF access token：
+
+```http
+Authorization: Bearer <LIFF access token>
+```
+
+後端會以該 token 呼叫 `GET https://api.line.me/v2/profile` 取得 `userId`，再檢查該 lineId 是否為目標店家的 `manager`；非 manager 回 `403`。前端需另外建立 LIFF app 取得 access token（LIFF ID 不寫在後端設定）。
 
 Webhook 流程：驗證 `X-Line-Signature` → 以 `webhookEventId` 去重 → 依事件類型分派：
 
 - `follow`：抓取 profile、寫入 Redis、建立 `shopUserInfo`（guest）、依角色綁定 Rich Menu、回覆 `WELCOME_MESSAGE`
 - `unfollow`：將 `follow_status` 改為 `inactive`
-- `message`：僅處理 `test` / `ping`，回覆目前時間與 `WELCOME_MESSAGE`，其他文字忽略
-- `postback`：處理 Rich Menu 點擊；尚未實作的項目回覆該選單文字
+- `message`：處理 `test` / `ping`，回覆目前時間與 `WELCOME_MESSAGE`；若正在邀請碼對話中，則優先處理邀請碼輸入
+- `postback`：處理 Rich Menu 點擊；`osr:rm:invite_code` 啟動邀請碼對話、`osr:rm:scan_qr` 回覆尚未開放，其餘尚未實作的項目回覆該選單文字
 
 回覆與 profile 查詢等動作都在背景執行，Webhook 會快速回 `200`。
+
+### 邀請碼流程（Phase 3）
+
+`shopGuestInvite.state` 狀態機：
+
+```text
+awaiting_guest --(guest 輸入邀請碼並提交資料)--> submitted
+submitted      --(店長 approve)---------------> approved
+submitted      --(店長 reject)----------------> rejected
+```
+
+員工端（LINE）：
+
+1. 點 guest Rich Menu 的「輸入邀請碼」。
+2. 依序輸入邀請碼 → 暱稱（可「跳過」）→ 一句自我介紹（可「跳過」）；輸入「取消」可離開。
+3. 送出後回覆「已送出，等待店長確認」。Phase 3 不主動 push 通知店長。
+
+店長端（Web）：
+
+1. `POST /api/owner/invites` 建立邀請碼，先指定 `roleId`（顯示於審核畫面）。
+2. `GET /api/owner/invites/pending` 取得待審清單。
+3. `POST /api/owner/invites/{id}/approve` 核准，可改選最終 `roleId`。
+4. 核准時會建立/更新 `userShop`；`shopUserInfo.defaultShop/defaultRole` 只在兩者皆為 NULL 時填入（規則 8b）；`nickName` 只在原本為 NULL 時填入，不覆寫既有值。
+
+`scan_qr`（掃描 QRcode）屬 Phase 3B，尚未開放。
 
 ### 測試指令
 
@@ -349,6 +394,7 @@ welcome
 | `{prefix}event:{webhookEventId}` | String | 去重標記，TTL 10 分鐘 |
 | `{prefix}session:{sid}` | String (JSON) | 瀏覽器 session，cookie 名稱 `osr_sid` |
 | `{prefix}stat:follows` | Counter | follow 次數；僅在 follow 時建立，無 TTL |
+| `{prefix}invite_conv:{userId}` | Hash | 邀請碼對話狀態（`step`、`code`、`nickname` 等）；TTL `INVITE_CONVERSATION_TTL_SECONDS` |
 
 檢查資料：
 

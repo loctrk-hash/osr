@@ -14,7 +14,7 @@ from app.deps import get_app_settings
 from app.line.client import LineClient
 from app.mysql import create_mysql_pool
 from app.redis_client import create_redis
-from app.routers import health, webhook
+from app.routers import health, owner_invites, webhook
 from app.session import RedisSession, RedisSessionMiddleware, get_session
 
 logger = logging.getLogger(__name__)
@@ -95,6 +95,7 @@ def create_app(
 
     app.include_router(health.router)
     app.include_router(webhook.router)
+    app.include_router(owner_invites.router)
 
     @app.get("/", response_class=HTMLResponse)
     async def index(

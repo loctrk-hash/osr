@@ -9,7 +9,12 @@ from redis.asyncio import Redis
 
 from app.config import Settings
 from app.line.client import LineAPIError, LineClient
-from app.services.rich_menu_definitions import label_for_postback_data
+from app.services import invite_service
+from app.services.invite_service import InviteError
+from app.services.rich_menu_definitions import (
+    label_for_postback_data,
+    postback_data,
+)
 from app.services.rich_menu_service import rich_menu_id_for_role
 from app.services.shop_user_service import ensure_shop_user
 
@@ -17,6 +22,12 @@ logger = logging.getLogger(__name__)
 
 PROFILE_FIELDS = ("displayName", "pictureUrl", "statusMessage")
 TEST_COMMANDS = {"test", "ping"}
+CANCEL_COMMANDS = {"取消", "cancel"}
+SKIP_COMMANDS = {"跳過", "skip"}
+
+INVITE_STEP_CODE = "await_code"
+INVITE_STEP_NICKNAME = "await_nickname"
+INVITE_STEP_DESCRIPTION = "await_description"
 
 
 def _now_iso() -> str:
@@ -68,6 +79,203 @@ async def _store_user(
         await redis.hsetnx(key, "first_follow_at", now)
     await redis.expire(key, settings.user_data_ttl_seconds)
     return profile
+
+
+async def _reply_text(
+    line: LineClient,
+    reply_token: str | None,
+    text: str,
+    user_id: str | None,
+) -> None:
+    if not reply_token:
+        logger.warning("event has no replyToken (user=%s)", user_id)
+        return
+    try:
+        await line.reply_text(reply_token, text)
+    except (LineAPIError, httpx.HTTPError) as exc:
+        logger.warning("failed to send reply to %s: %s", user_id, exc)
+
+
+def invite_conversation_key(settings: Settings, user_id: str) -> str:
+    return f"{settings.redis_prefix}invite_conv:{user_id}"
+
+
+def _normalize_invite_code(raw: str) -> str:
+    # Accept codes copied with spaces; LINE input often includes them.
+    return "".join(str(raw or "").split()).upper()
+
+
+async def _start_invite_conversation(redis: Redis, settings: Settings, user_id: str) -> str:
+    key = invite_conversation_key(settings, user_id)
+    await redis.delete(key)
+    await redis.hset(key, mapping={"step": INVITE_STEP_CODE})
+    await redis.expire(key, settings.invite_conversation_ttl_seconds)
+    return key
+
+
+async def _handle_invite_conversation(
+    redis: Redis,
+    line: LineClient,
+    settings: Settings,
+    event: dict[str, Any],
+    user_id: str,
+    raw_text: str,
+    mysql_pool=None,
+) -> bool:
+    """Consume the message when the user is inside the invite-code dialogue."""
+    key = invite_conversation_key(settings, user_id)
+    step = await redis.hget(key, "step")
+    if not step:
+        return False
+
+    reply_token = event.get("replyToken")
+    text = raw_text.strip()
+    lowered = text.lower()
+
+    if lowered in CANCEL_COMMANDS:
+        await redis.delete(key)
+        await _reply_text(line, reply_token, "已取消邀請碼輸入。", user_id)
+        return True
+
+    if step == INVITE_STEP_CODE:
+        code = _normalize_invite_code(text)
+        if len(code) < 4 or len(code) > 32 or not code.isalnum():
+            await redis.expire(key, settings.invite_conversation_ttl_seconds)
+            await _reply_text(
+                line,
+                reply_token,
+                "邀請碼格式不正確，請重新輸入（或輸入「取消」）。",
+                user_id,
+            )
+            return True
+
+        await redis.hset(key, mapping={"step": INVITE_STEP_NICKNAME, "code": code})
+        await redis.expire(key, settings.invite_conversation_ttl_seconds)
+        await _reply_text(
+            line,
+            reply_token,
+            "請輸入要讓店長看到的暱稱（最多 64 字；可輸入「跳過」）。",
+            user_id,
+        )
+        return True
+
+    if step == INVITE_STEP_NICKNAME:
+        nickname = None if lowered in SKIP_COMMANDS else text
+        await redis.hset(key, mapping={"step": INVITE_STEP_DESCRIPTION})
+        if nickname:
+            await redis.hset(key, mapping={"nickname": nickname})
+        else:
+            await redis.hdel(key, "nickname")
+        await redis.expire(key, settings.invite_conversation_ttl_seconds)
+        await _reply_text(
+            line,
+            reply_token,
+            "請輸入一句自我介紹（最多 255 字；可輸入「跳過」）。",
+            user_id,
+        )
+        return True
+
+    if step == INVITE_STEP_DESCRIPTION:
+        description = None if lowered in SKIP_COMMANDS else text
+        fields = await redis.hgetall(key)
+        code = fields.get("code")
+
+        if not code:
+            await redis.delete(key)
+            await _reply_text(
+                line,
+                reply_token,
+                "邀請碼流程已失效，請重新點選「輸入邀請碼」。",
+                user_id,
+            )
+            return True
+
+        if mysql_pool is None:
+            await redis.delete(key)
+            await _reply_text(
+                line,
+                reply_token,
+                "系統暫時無法處理，請稍後再試。",
+                user_id,
+            )
+            return True
+
+        try:
+            result = await invite_service.submit_invite(
+                mysql_pool,
+                user_id,
+                code,
+                fields.get("nickname"),
+                description,
+            )
+        except InviteError as exc:
+            if exc.code in {"invite_not_found", "invalid_code"}:
+                await redis.delete(key)
+                await redis.hset(key, mapping={"step": INVITE_STEP_CODE})
+                await redis.expire(key, settings.invite_conversation_ttl_seconds)
+                await _reply_text(
+                    line,
+                    reply_token,
+                    "邀請碼不正確，請重新輸入（或輸入「取消」）。",
+                    user_id,
+                )
+            elif exc.code == "invite_expired":
+                await redis.delete(key)
+                await _reply_text(
+                    line,
+                    reply_token,
+                    "此邀請碼已過期，請向店長重新索取。",
+                    user_id,
+                )
+            elif exc.code in {"invite_used", "invalid_state"}:
+                await redis.delete(key)
+                await _reply_text(
+                    line,
+                    reply_token,
+                    "此邀請碼已被使用或已送出，請向店長確認。",
+                    user_id,
+                )
+            else:
+                await redis.delete(key)
+                logger.warning("invite submission failed for user=%s code=%s", user_id, exc.code)
+                await _reply_text(
+                    line,
+                    reply_token,
+                    "系統暫時無法處理，請稍後再試。",
+                    user_id,
+                )
+            return True
+        except Exception:
+            await redis.delete(key)
+            logger.exception("invite submission crashed for user=%s", user_id)
+            await _reply_text(
+                line,
+                reply_token,
+                "系統暫時無法處理，請稍後再試。",
+                user_id,
+            )
+            return True
+
+        await redis.delete(key)
+        shop_name = result.get("shopName") or result.get("shopId") or "店家"
+        await _reply_text(
+            line,
+            reply_token,
+            f"已送出邀請碼 {code}，店家「{shop_name}」等待店長確認。",
+            user_id,
+        )
+        logger.info("invite submitted: user=%s shop=%s", user_id, result.get("shopId"))
+        return True
+
+    # Unknown step: drop the conversation so the user can start again.
+    await redis.delete(key)
+    await _reply_text(
+        line,
+        reply_token,
+        "邀請碼流程已失效，請重新點選「輸入邀請碼」。",
+        user_id,
+    )
+    return True
 
 
 async def handle_follow(
@@ -137,7 +345,8 @@ async def handle_message(
     if message.get("type") != "text":
         return
 
-    text = str(message.get("text", "")).strip().lower()
+    raw_text = str(message.get("text", "")).strip()
+    text = raw_text.lower()
     user_id = (event.get("source") or {}).get("userId")
 
     # Unified ensure on all message interactions (best-effort)
@@ -159,6 +368,18 @@ async def handle_message(
                         logger.warning("failed to link rich menu for %s: %s", user_id, exc)
             except Exception:
                 logger.exception("failed to ensure shop user on message for user=%s", user_id)
+
+    # Invite-code dialogue consumes the message while it is active.
+    if user_id and await _handle_invite_conversation(
+        redis,
+        line,
+        settings,
+        event,
+        user_id,
+        raw_text,
+        mysql_pool,
+    ):
+        return
 
     if text not in TEST_COMMANDS:
         logger.debug("ignored message text (command=%r)", text[:20])
@@ -211,13 +432,37 @@ async def handle_postback(
             except Exception:
                 logger.exception("failed to ensure shop user on postback for user=%s", user_id)
 
+    reply_token = event.get("replyToken")
+
+    if data == postback_data("invite_code"):
+        if not user_id:
+            logger.warning("invite-code postback has no userId")
+            return
+        await _start_invite_conversation(redis, settings, user_id)
+        logger.info("started invite conversation: user=%s", user_id)
+        await _reply_text(
+            line,
+            reply_token,
+            "請輸入邀請碼（可輸入「取消」離開）。",
+            user_id,
+        )
+        return
+
+    if data == postback_data("scan_qr"):
+        await _reply_text(
+            line,
+            reply_token,
+            "掃描 QRcode 尚未開放，請改用「輸入邀請碼」。",
+            user_id,
+        )
+        return
+
     if label is None:
         logger.debug("ignored postback data (user=%s)", user_id)
         return
 
     logger.info("menu postback: user=%s data=%r", user_id, data[:80])
 
-    reply_token = event.get("replyToken")
     if not reply_token:
         logger.warning("postback event has no replyToken (user=%s)", user_id)
         return
