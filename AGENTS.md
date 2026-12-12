@@ -58,6 +58,8 @@ curl -sS http://127.0.0.1:3030/healthz
 - 不要記錄 channel secret、access token 或 reply token。
 - 新增事件處理請放在 `app/line/handlers.py`；Webhook 路由只負責驗簽、去重與分派。
 - Rich Menu 的 area、label、postback key 集中在 `app/services/rich_menu_definitions.py`，不要在其他地方硬寫 bounds 或重複定義。
+- 平台管理後台（`/admin`）的 HTML 路由集中在 `app/routers/admin.py`，樣板在 `app/templates/`、樣式在 `app/static/admin.css`；新增頁面請沿用 `base.html` 與 `_render()`（自動帶入 CSRF token 與 flash）。HTML 頁面未登入時導向 `/admin/login`，不要回 401 JSON。
+- `/admin` 與 `/api/platform/*` 都呼叫 `app/services/platform_service.py`，不要在 router 直接寫 SQL；POST 成功後一律 `303` 轉址（PRG），避免重新整理重送。
 - Rich Menu 圖片上傳必須使用 `LINE_API_DATA_BASE_URL`（`https://api-data.line.me`）；一般 Messaging API 使用 `LINE_API_BASE_URL`。
 - Rich Menu 尚未實作的項目由 `handle_postback()` 回覆選單文字；「切換店家」使用 Quick Reply（`osr:rm:switch_shop` / `osr:rm:switch_shop:confirm:*`）在 `app/line/handlers.py` 處理。新增功能時在 handler 補上處理，不要改回 message action。
 - 重建 Rich Menu 會使既有 per-user 綁定失效；變更選單後需讓使用者重新觸發 follow / `test` / `ping`，或日後實作批次 relink。
@@ -89,3 +91,23 @@ curl -sS http://127.0.0.1:3030/healthz
 - 店長 Web API 使用 LIFF access token（`Authorization: Bearer ...`），後端呼叫 `GET https://api.line.me/v2/profile` 解析 lineId，再驗證該店家 manager 權限。
 - LINE 對話狀態存 Redis，key 為 `{REDIS_PREFIX}invite_conv:{lineUserId}`（Hash），包含 `step`、`code`、`nickname`；TTL 由 `INVITE_CONVERSATION_TTL_SECONDS` 控制。
 - guest「掃描 QRcode」目前回覆「尚未開放」（Phase 3B）。
+
+## 審計日誌 (`pfAuditLog`)
+
+- 所有平台關鍵操作自動記錄至 `pfAuditLog`：建立/更新/停用/啟用帳號、密碼重設/變更、登入/登出、店家 CRUD、店長指派/移除/更換、角色權限變更。
+- 記錄欄位：操作者（userId、名稱、等級、IP、UA）、目標、動作、舊值/新值（JSON）、請求ID、時間戳。
+- 不記錄密碼明文；`password_reset` 只記 `password_reset: true`，`password_change` 只記 `password_changed: true`。
+- 查詢 API：`GET /api/platform/audit` 支援多維篩選（操作者、目標類型/ID、動作、日期範圍）、分頁。
+- 匯出 CSV：`GET /admin/audit/export` 支援相同篩選條件。
+- Admin UI：`/admin/audit` 提供篩選、分頁、詳情 Modal（JSON 語法高亮）、匯出 CSV。
+- 僅 `userLevel >= 90` (超管) 可存取 `/admin/audit` 與 `/api/platform/audit*`。
+- 所有寫入透過 `app/services/audit_service.py` 的便利函數：`log_account_create/update/deactivate/password_reset`、`log_login/logout`、`log_manager_assign/remove`、`log_role_auth_change`。
+
+### 保留策略與自動清理（Phase 4）
+
+- **三層架構**：Hot (0-3月，主表) → Warm (3月-2年，月度分表 `pfAuditLog_YYYYMM`) → Cold (2-7年，歸檔表 `pfAuditLog_archive_YYYYMM`) → 刪除 (>7年，DROP TABLE)。
+- **歸檔表不壓縮**，結構與主表相同，保持可查詢；使用 `INSERT ... SELECT + DELETE` **MOVE** 方式遷移。
+- **自動化排程**：`scripts/audit_rotation.sh` 每月 1 號 02:00 執行（crontab：`0 2 1 * * /opt/osr/scripts/audit_rotation.sh`）。
+- **永久刪除**：由同一支腳本直接 `DROP TABLE pfAuditLog_archive_YYYYMM`（7 年前資料），瞬間完成，無需 `OPTIMIZE TABLE`。
+- **告警閾值**：當月分表 > 500MB/1GB、總筆數 > 5000萬/1億、清理失敗即通知、歸檔表總大小 > **3GB/10GB**。
+- **手動補救**：異常時可手動 `DELETE + OPTIMIZE TABLE`，但常態由腳本自動處理。
