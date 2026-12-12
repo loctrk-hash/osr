@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+{% block title %}審計日誌{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>審計日誌</h1>
+    <p class="muted">平台操作審計記錄，僅超級管理員可存取</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn" href="/admin/audit/export?{{ request.query_params.urlencode }}">匯出 CSV</a>
+  </div>
+</div>
+
+<section class="card">
+  <h2>篩選條件</h2>
+  <form method="get" action="/admin/audit" class="form-grid">
+    <label>
+      <span>操作者</span>
+      <select name="actor_user_id">
+        <option value="">全部</option>
+        {% for actor in actors %}
+        <option value="{{ actor.actorUserId }}" {% if filters.actor_user_id == actor.actorUserId %}selected{% endif %}>
+          {{ actor.actorUserName }} ({{ actor.actorUserId }})
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span>目標類型</span>
+      <select name="target_type">
+        <option value="">全部</option>
+        {% for tt in target_types %}
+        <option value="{{ tt.targetType }}" {% if filters.target_type == tt.targetType %}selected{% endif %}>
+          {{ tt.targetType }}
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span>目標 ID</span>
+      <input name="target_id" value="{{ filters.target_id }}" placeholder="目標 ID" maxlength="64">
+    </label>
+    <label>
+      <span>動作</span>
+      <select name="action">
+        <option value="">全部</option>
+        {% for act in actions %}
+        <option value="{{ act.action }}" {% if filters.action == act.action %}selected{% endif %}>
+          {{ act.action }}
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span>開始日期</span>
+      <input type="date" name="start_date" value="{{ filters.start_date }}">
+    </label>
+    <label>
+      <span>結束日期</span>
+      <input type="date" name="end_date" value="{{ filters.end_date }}">
+    </label>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">篩選</button>
+      <a class="btn btn-ghost" href="/admin/audit">重置</a>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>審計記錄</h2>
+    <span class="badge">{{ pagination.total }} 筆</span>
+  </div>
+  {% if audits %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>時間</th>
+          <th>操作者</th>
+          <th>目標</th>
+          <th>動作</th>
+          <th>IP</th>
+          <th>詳情</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in audits %}
+        <tr>
+          <td>{{ a.createdAt | taipei }}</td>
+          <td>
+            <code>{{ a.actorUserId }}</code>
+            <small class="muted">{{ a.actorUserName }}</small>
+            {% if a.actorUserLevel >= 90 %}<span class="badge badge-warn">超管</span>
+            {% elif a.actorUserLevel >= 50 %}<span class="badge">高管</span>
+            {% else %}<span class="badge badge-ok">一般</span>{% endif %}
+          </td>
+          <td>
+            {% if a.targetType %}
+            <span class="badge">{{ a.targetType }}</span>
+            {% endif %}
+            <code>{{ a.targetId }}</code>
+            {% if a.targetName %}<small class="muted">{{ a.targetName }}</small>{% endif %}
+          </td>
+          <td>
+            <span class="badge {% if a.action in ('create','update','assign_manager') %}badge-ok{% elif a.action in ('deactivate','delete','remove_manager') %}badge-danger{% elif a.action in ('password_reset','password_change') %}badge-warn{% else %}{% endif %}">
+              {{ a.action }}
+            </span>
+          </td>
+          <td>{{ a.actorIp or '—' }}</td>
+          <td class="right">
+            <button class="btn btn-sm" onclick="openDetailModal({{ a | tojson_filter }})">詳情</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Pagination -->
+  {% if pagination.total_pages > 1 %}
+  <div class="pagination">
+    {% if pagination.prev_url %}
+    <a class="btn btn-sm" href="{{ pagination.prev_url }}">上一頁</a>
+    {% endif %}
+    <span class="pagination-info">
+      第 {{ pagination.page }} 頁 / 共 {{ pagination.total_pages }} 頁 (共 {{ pagination.total }} 筆)
+    </span>
+    {% if pagination.next_url %}
+    <a class="btn btn-sm" href="{{ pagination.next_url }}">下一頁</a>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% else %}
+  <p class="empty">無審計記錄</p>
+  {% endif %}
+</section>
+
+<!-- Detail Modal -->
+<div id="detailModal" class="modal" tabindex="-1">
+  <div class="modal-backdrop" onclick="closeModal('detailModal')"></div>
+  <div class="modal-content">
+    <h3>審計詳情</h3>
+    <div class="detail-grid">
+      <div class="detail-item">
+        <label>ID</label>
+        <code id="detailId"></code>
+      </div>
+      <div class="detail-item">
+        <label>時間</label>
+        <span id="detailTime"></span>
+      </div>
+      <div class="detail-item">
+        <label>操作者</label>
+        <span id="detailActor"></span>
+      </div>
+      <div class="detail-item">
+        <label>目標類型</label>
+        <span id="detailTargetType"></span>
+      </div>
+      <div class="detail-item">
+        <label>目標 ID</label>
+        <code id="detailTargetId"></code>
+      </div>
+      <div class="detail-item">
+        <label>目標名稱</label>
+        <span id="detailTargetName"></span>
+      </div>
+      <div class="detail-item">
+        <label>動作</label>
+        <span id="detailAction"></span>
+      </div>
+      <div class="detail-item">
+        <label>IP</label>
+        <code id="detailIp"></code>
+      </div>
+      <div class="detail-item">
+        <label>User-Agent</label>
+        <code id="detailUa"></code>
+      </div>
+    </div>
+    <h4>舊值</h4>
+    <pre id="detailOldValues" class="json-pre"></pre>
+    <h4>新值</h4>
+    <pre id="detailNewValues" class="json-pre"></pre>
+    <h4>請求 ID</h4>
+    <code id="detailRequestId"></code>
+    <div class="form-actions">
+      <button class="btn btn-ghost" type="button" onclick="closeModal('detailModal')">關閉</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function openDetailModal(audit) {
+  document.getElementById('detailId').textContent = audit.id;
+  document.getElementById('detailTime').textContent = audit.createdAt;
+  document.getElementById('detailActor').textContent = audit.actorUserName + ' (' + audit.actorUserId + ')';
+  document.getElementById('detailTargetType').textContent = audit.targetType || '—';
+  document.getElementById('detailTargetId').textContent = audit.targetId;
+  document.getElementById('detailTargetName').textContent = audit.targetName || '—';
+  document.getElementById('detailAction').textContent = audit.action;
+  document.getElementById('detailIp').textContent = audit.actorIp || '—';
+  document.getElementById('detailUa').textContent = audit.actorUserAgent || '—';
+  
+  const oldValues = audit.oldValues ? JSON.stringify(audit.oldValues, null, 2) : '—';
+  const newValues = audit.newValues ? JSON.stringify(audit.newValues, null, 2) : '—';
+  document.getElementById('detailOldValues').textContent = oldValues;
+  document.getElementById('detailNewValues').textContent = newValues;
+  document.getElementById('detailRequestId').textContent = audit.requestId || '—';
+  
+  document.getElementById('detailModal').style.display = 'flex';
+}
+
+function closeModal(id) {
+  document.getElementById(id).style.display = 'none';
+}
+
+// Close modal on Escape key
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeModal('detailModal');
+  }
+});
+</script>
+
+<style>
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.8rem 1.2rem;
+  margin-bottom: 1rem;
+}
+.detail-item label {
+  color: var(--muted);
+  font-size: 0.78rem;
+  margin-bottom: 0.2rem;
+}
+.detail-item code, .detail-item span {
+  font-size: 0.86rem;
+  word-break: break-all;
+}
+.json-pre {
+  background: #f4f5f7;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.8rem;
+  font-size: 0.78rem;
+  overflow-x: auto;
+  max-height: 300px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.pagination-info {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.form-grid select {
+  min-width: 180px;
+}
+</style>
+{% endblock %}

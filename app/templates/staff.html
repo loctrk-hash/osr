@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}員工{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>員工查詢</h1>
+    <p class="muted">跨店家查詢 shopUserInfo 與 userShop 綁定。</p>
+  </div>
+</div>
+
+<section class="card">
+  <form method="get" action="/admin/staff" class="form-grid">
+    <label>
+      <span>店家</span>
+      <select name="shopId">
+        <option value="">全部店家</option>
+        {% for shop in shops %}
+        <option value="{{ shop.shopId }}" {% if filters.shopId == shop.shopId %}selected{% endif %}>{{ shop.shopName or shop.shopId }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span>角色</span>
+      <select name="roleId">
+        <option value="">全部角色</option>
+        {% for role in roles %}
+        <option value="{{ role.roleId }}" {% if filters.roleId == role.roleId %}selected{% endif %}>{{ role.roleName }}（{{ role.roleId }}）</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span>關鍵字</span>
+      <input name="keyword" value="{{ filters.keyword }}" placeholder="LINE userId / 顯示名稱 / 暱稱" maxlength="64">
+    </label>
+    <label>
+      <span>連結狀態</span>
+      <select name="activeOnly">
+        <option value="true" {% if filters.activeOnly %}selected{% endif %}>僅啟用</option>
+        <option value="false" {% if not filters.activeOnly %}selected{% endif %}>包含停用</option>
+      </select>
+    </label>
+    <label>
+      <span>訪客篩選</span>
+      <select name="guestFilter">
+        <option value="" {% if not filters.guestOnly and not filters.includeGuests %}selected{% endif %}>預設（不含訪客）</option>
+        <option value="include_guests" {% if filters.includeGuests %}selected{% endif %}>包含未加入店家的訪客</option>
+        <option value="guest_only" {% if filters.guestOnly %}selected{% endif %}>只顯示訪客</option>
+      </select>
+    </label>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">查詢</button>
+      <a class="btn btn-ghost" href="/admin/staff">清除條件</a>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>查詢結果</h2>
+    <span class="badge">{{ staff | length }} 筆</span>
+  </div>
+  {% if staff %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>店家</th><th>LINE userId</th><th>LINE 顯示名稱</th><th>暱稱</th><th>角色</th><th>狀態</th><th>最後登入</th></tr>
+      </thead>
+      <tbody>
+        {% for s in staff %}
+        <tr class="{{ 'row-muted' if not s.linkActive }}">
+          <td>
+            {% if s.shopId %}<a href="/admin/shops/{{ s.shopId }}">{{ s.shopName or s.shopId }}</a>{% else %}—{% endif %}
+          </td>
+          <td><code>{{ s.lineId }}</code></td>
+          <td>{{ s.lineDispName or '—' }}</td>
+          <td>{{ s.nickName or '—' }}</td>
+          <td>{{ s.roleId or (s.defaultRole if s.defaultRole else '—') }}</td>
+          <td>
+            {% if s.linkActive %}<span class="badge badge-ok">啟用</span>{% else %}<span class="badge badge-danger">停用</span>{% endif %}
+            {% if not s.userActive %}<span class="badge badge-danger">帳號停用</span>{% endif %}
+            {% if s.defaultShop and s.defaultShop == s.shopId %}<span class="badge">預設</span>{% endif %}
+          </td>
+          <td>{{ s.lastLoginAt | taipei }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">沒有符合條件的員工。</p>
+  {% endif %}
+</section>
+{% endblock %}

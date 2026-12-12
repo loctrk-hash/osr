@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}角色權限{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>角色與功能權限</h1>
+    <p class="muted">一個帳號在單一店家只會有一個角色；權限由角色決定，不會累加。</p>
+  </div>
+</div>
+
+<section class="card">
+  <h2>角色</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>角色</th><th>代碼</th><th>說明</th><th>狀態</th></tr></thead>
+      <tbody>
+        {% for role in roles %}
+        <tr class="{{ 'row-muted' if not role.isActive }}">
+          <td><strong>{{ role.roleName }}</strong></td>
+          <td><code>{{ role.roleId }}</code></td>
+          <td>{{ role.description or '—' }}</td>
+          <td>{% if role.isActive %}<span class="badge badge-ok">啟用</span>{% else %}<span class="badge badge-danger">停用</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>功能權限（pfRoleAuth）</h2>
+    <span class="muted">點擊按鈕即可切換該角色是否可執行該功能</span>
+  </div>
+  <div class="table-wrap">
+    <table class="matrix">
+      <thead>
+        <tr>
+          <th>功能</th>
+          {% for role in roles %}<th class="center">{{ role.roleName }}<small>{{ role.roleId }}</small></th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for program in programs %}
+        <tr>
+          <td>
+            <strong>{{ program_labels.get(program, program) }}</strong>
+            <small class="muted"><code>{{ program }}</code></small>
+          </td>
+          {% for role in roles %}
+          {% set value = matrix.get(program, {}).get(role.roleId) %}
+          <td class="center">
+            {% if value is none %}
+            <span class="badge badge-none">未設定</span>
+            {% else %}
+            <form method="post" action="/admin/roles/auth">
+              <input type="hidden" name="csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="roleId" value="{{ role.roleId }}">
+              <input type="hidden" name="programName" value="{{ program }}">
+              <input type="hidden" name="isExecute" value="{{ 0 if value else 1 }}">
+              <button class="toggle {{ 'is-on' if value else 'is-off' }}" type="submit" title="切換">
+                {{ '啟用' if value else '停用' }}
+              </button>
+            </form>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <form method="post" action="/admin/roles/auth" class="form-grid add-auth">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <h3>新增 / 覆寫單一權限</h3>
+    <label>
+      <span>角色</span>
+      <select name="roleId">
+        {% for role in roles %}<option value="{{ role.roleId }}">{{ role.roleName }}（{{ role.roleId }}）</option>{% endfor %}
+      </select>
+    </label>
+    <label>
+      <span>功能代碼</span>
+      <input name="programName" list="program-list" placeholder="例：edit_order" maxlength="128" required>
+      <datalist id="program-list">
+        {% for program in programs %}<option value="{{ program }}">{% endfor %}
+      </datalist>
+    </label>
+    <label>
+      <span>狀態</span>
+      <select name="isExecute">
+        <option value="1">啟用</option>
+        <option value="0">停用</option>
+      </select>
+    </label>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">儲存</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}{{ shop.shopName or shop.shopId }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="breadcrumb"><a href="/admin/shops">店家</a> / {{ shop.shopId }}</p>
+    <h1>{{ shop.shopName or shop.infoShopName or '（未命名店家）' }}</h1>
+    <p class="muted"><code>{{ shop.shopId }}</code></p>
+  </div>
+  <div class="page-actions">
+    {% if shop.deletedAt %}
+    <span class="badge badge-danger">已刪除 {{ shop.deletedAt | taipei }}</span>
+    {% else %}
+    <span class="badge badge-ok">啟用中</span>
+    {% endif %}
+    <a class="btn" href="/admin/staff?shopId={{ shop.shopId }}">查看全部員工</a>
+  </div>
+</div>
+
+<div class="grid grid-2">
+  <section class="card">
+    <h2>店家資料</h2>
+    <dl class="kv">
+      <dt>店家編號</dt><dd><code>{{ shop.shopId }}</code></dd>
+      <dt>店家名稱</dt><dd>{{ shop.shopName or '—' }}</dd>
+      <dt>店內名稱</dt><dd>{{ shop.infoShopName or '—' }}</dd>
+      <dt>負責人</dt><dd>{{ shop.bossName or '—' }}</dd>
+      <dt>負責人電話</dt><dd>{{ shop.bossTel or '—' }}</dd>
+      <dt>聯絡人一</dt><dd>{{ shop.contact1 or '—' }}</dd>
+      <dt>聯絡人二</dt><dd>{{ shop.contact2 or '—' }}</dd>
+      <dt>店內電話</dt><dd>{{ shop.tel or '—' }}</dd>
+      <dt>地址</dt><dd>{{ shop.addr or '—' }}</dd>
+      <dt>建立時間</dt><dd>{{ shop.createdAt | taipei }}</dd>
+      <dt>更新時間</dt><dd>{{ shop.updatedAt | taipei }}</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>現任店長</h2>
+    {% if managers %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>LINE 使用者</th><th>暱稱</th><th>預設</th><th></th></tr></thead>
+        <tbody>
+          {% for m in managers %}
+          <tr>
+            <td><code>{{ m.lineId }}</code><small class="muted">{{ m.lineDispName or '—' }}</small></td>
+            <td>{{ m.nickName or '—' }}</td>
+            <td>{% if m.defaultShop == shop.shopId %}<span class="badge">預設店家</span>{% endif %}</td>
+            <td class="right">
+              <form method="post" action="/admin/shops/{{ shop.shopId }}/manager/remove" onsubmit="return confirm('確定移除店長 {{ m.lineId }}？');">
+                <input type="hidden" name="csrf" value="{{ csrf_token }}">
+                <input type="hidden" name="lineId" value="{{ m.lineId }}">
+                <button class="btn btn-sm btn-danger" type="submit">移除</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">尚未指派店長，請使用下方表單指派。</p>
+    {% endif %}
+
+    <div class="split">
+      <form method="post" action="/admin/shops/{{ shop.shopId }}/manager/assign" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <h3>指派店長</h3>
+        <p class="muted">保留現有店長，新增一位。</p>
+        <label><span>LINE userId</span><input name="lineId" placeholder="U..." maxlength="64" required></label>
+        <label>
+          <span>角色</span>
+          <select name="roleId">
+            {% for role in roles %}<option value="{{ role.roleId }}" {% if role.roleId == 'manager' %}selected{% endif %}>{{ role.roleName }}（{{ role.roleId }}）</option>{% endfor %}
+          </select>
+        </label>
+        <button class="btn btn-primary" type="submit">指派</button>
+      </form>
+
+      <form method="post" action="/admin/shops/{{ shop.shopId }}/manager/change" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <h3>更換店長</h3>
+        <p class="muted">停用目前所有店長，改為指定人員。</p>
+        <label><span>LINE userId</span><input name="lineId" placeholder="U..." maxlength="64" required></label>
+        <label>
+          <span>角色</span>
+          <select name="roleId">
+            {% for role in roles %}<option value="{{ role.roleId }}" {% if role.roleId == 'manager' %}selected{% endif %}>{{ role.roleName }}（{{ role.roleId }}）</option>{% endfor %}
+          </select>
+        </label>
+        <button class="btn" type="submit">更換</button>
+      </form>
+    </div>
+  </section>
+</div>
+
+<section class="card">
+  <h2>店內員工（含停用連結）</h2>
+  {% if others %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>LINE userId</th><th>顯示名稱</th><th>暱稱</th><th>角色</th><th>預設</th><th>最後登入</th></tr></thead>
+      <tbody>
+        {% for s in others %}
+        <tr class="{{ 'row-muted' if not s.linkActive }}">
+          <td><code>{{ s.lineId }}</code></td>
+          <td>{{ s.lineDispName or '—' }}</td>
+          <td>{{ s.nickName or '—' }}</td>
+          <td>
+            {{ s.roleId }}
+            {% if not s.linkActive %}<span class="badge badge-danger">已停用</span>{% endif %}
+          </td>
+          <td>{% if s.defaultShop == shop.shopId %}<span class="badge">預設店家</span>{% endif %}</td>
+          <td>{{ s.lastLoginAt | taipei }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">此店尚無其他員工。</p>
+  {% endif %}
+</section>
+
+{% if not shop.deletedAt %}
+<details class="card danger-zone">
+  <summary><strong>刪除店家</strong><span class="muted">軟刪除：資料保留，店家預設不再顯示</span></summary>
+  <form method="post" action="/admin/shops/{{ shop.shopId }}/delete" class="stack" onsubmit="return confirm('確定刪除店家 {{ shop.shopName or shop.shopId }}？');">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <label class="check">
+      <input type="checkbox" name="confirm" value="yes" required>
+      <span>我確認要刪除店家 <code>{{ shop.shopId }}</code></span>
+    </label>
+    <button class="btn btn-danger" type="submit">刪除店家</button>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

@@ -12,6 +12,9 @@ ADMIN_USER="${MYSQL_ADMIN_USER:-root}"
 ADMIN_PW="${MYSQL_ADMIN_PASSWORD:-${MYSQL_PWD:-}}"
 APP_PW="${OSR_DB_PASSWORD:-}"
 
+# Platform manager default password (fixed as per spec)
+PLAT_MGR_PW="platManager"
+
 die() {
   echo "error: $*" >&2
   exit 1
@@ -19,7 +22,7 @@ die() {
 
 command -v "$MYSQL_BIN" >/dev/null 2>&1 || die "mysql client not found: $MYSQL_BIN"
 
-for file in 00_create_database.sql 01_create_user.sql 02_schema.sql 03_seed_roles.sql; do
+for file in 00_create_database.sql 01_create_user.sql 02_schema.sql 03_seed_roles.sql 04_seed_platform.sql 05_migration_add_deleted_at.sql 06_audit_log.sql 07_audit_log_archive.sql; do
   [[ -f "$DB_DIR/$file" ]] || die "missing SQL file: $DB_DIR/$file"
 done
 
@@ -48,6 +51,34 @@ fi
 [[ "$APP_PW" =~ ^[A-Za-z0-9._@%+=:-]+$ ]] || die \
   "password may contain only A-Z a-z 0-9 . _ @ % + = : - (so it can be safely substituted into SQL)"
 
+# Generate Argon2id hash for platform manager default password
+echo "==> generating platform manager password hash"
+# Prefer the project virtualenv: argon2-cffi is a project dependency.
+PYTHON_BIN="python3"
+if [[ -x "$ROOT_DIR/.venv/bin/python" ]]; then
+    PYTHON_BIN="$ROOT_DIR/.venv/bin/python"
+elif [[ -x "$ROOT_DIR/.venv/bin/python3" ]]; then
+    PYTHON_BIN="$ROOT_DIR/.venv/bin/python3"
+fi
+[[ -x "$PYTHON_BIN" ]] || command -v "$PYTHON_BIN" >/dev/null 2>&1 || die "python3 is required to generate the Argon2 hash"
+
+"$PYTHON_BIN" -c "import argon2" >/dev/null 2>&1 || die \
+  "argon2-cffi is not installed for $PYTHON_BIN; run: .venv/bin/pip install -r requirements.txt"
+
+PLAT_MGR_HASH=$("$PYTHON_BIN" -c "
+import argon2
+ph = argon2.PasswordHasher(
+    time_cost=3,
+    memory_cost=65536,
+    parallelism=4,
+    hash_len=32,
+    salt_len=16,
+    type=argon2.Type.ID,
+)
+print(ph.hash('$PLAT_MGR_PW'))
+")
+[[ -n "$PLAT_MGR_HASH" ]] || die "failed to generate platform manager hash"
+
 mysql_admin() {
   MYSQL_PWD="$ADMIN_PW" "$MYSQL_BIN" --default-character-set=utf8mb4 \
     -u "$ADMIN_USER" "$@"
@@ -75,6 +106,18 @@ mysql_admin <"$DB_DIR/02_schema.sql"
 echo "==> seeding roles"
 mysql_admin <"$DB_DIR/03_seed_roles.sql"
 
+echo "==> seeding platform manager"
+sed "s|__PLAT_MANAGER_HASH__|${PLAT_MGR_HASH}|g" "$DB_DIR/04_seed_platform.sql" | mysql_admin
+
+echo "==> applying migration: add deletedAt to pfShopControl"
+mysql_admin <"$DB_DIR/05_migration_add_deleted_at.sql"
+
+echo "==> creating audit log table"
+mysql_admin <"$DB_DIR/06_audit_log.sql"
+
+echo "==> creating audit log archive table structure reference"
+mysql_admin <"$DB_DIR/07_audit_log_archive.sql"
+
 echo "==> smoke test (rolled back)"
 mysql_admin "$DB_NAME" <<'SQL'
 START TRANSACTION;
@@ -98,10 +141,19 @@ SQL
 echo "==> verifying schema"
 TABLE_COUNT="$(mysql_admin -N -B -e \
   "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}';")"
-[[ "$TABLE_COUNT" == "8" ]] || die "expected 8 tables in $DB_NAME, found $TABLE_COUNT"
+[[ "$TABLE_COUNT" == "9" ]] || die "expected 9 tables in $DB_NAME, found $TABLE_COUNT"
 
 ROLE_COUNT="$(mysql_admin -N -B -e "SELECT COUNT(*) FROM ${DB_NAME}.pfShopRole;")"
 [[ "$ROLE_COUNT" == "5" ]] || die "expected 5 seeded roles, found $ROLE_COUNT"
+
+ROLE_AUTH_COUNT="$(mysql_admin -N -B -e "SELECT COUNT(*) FROM ${DB_NAME}.pfRoleAuth;")"
+[[ "$ROLE_AUTH_COUNT" == "16" ]] || die "expected 16 seeded role auth entries, found $ROLE_AUTH_COUNT"
+
+PLAT_MGR_EXISTS="$(mysql_admin -N -B -e "SELECT COUNT(*) FROM ${DB_NAME}.pfUserInfo WHERE userId='platManager' AND isActive=1;")"
+[[ "$PLAT_MGR_EXISTS" == "1" ]] || die "platform manager 'platManager' not found or not active"
+
+DELETED_AT_EXISTS="$(mysql_admin -N -B -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='${DB_NAME}' AND table_name='pfShopControl' AND column_name='deletedAt';")"
+[[ "$DELETED_AT_EXISTS" == "1" ]] || die "pfShopControl.deletedAt column not found"
 
 DB_CHARSET="$(mysql_admin -N -B -e \
   "SELECT CONCAT(default_character_set_name, '/', default_collation_name) FROM information_schema.schemata WHERE schema_name='${DB_NAME}';")"

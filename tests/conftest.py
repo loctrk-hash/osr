@@ -53,6 +53,8 @@ def settings() -> Settings:
         line_channel_access_token="test-token",
         redis_prefix="test:",
         welcome_message="welcome",
+        login_failure_delay_ms=0,
+        login_blocked_delay_ms=0,
     )
 
 

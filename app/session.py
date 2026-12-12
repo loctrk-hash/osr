@@ -31,6 +31,12 @@ class RedisSession:
         self._data.update(values)
         self.dirty = True
 
+    def pop(self, key: str, default: Any = None) -> Any:
+        if key not in self._data:
+            return default
+        self.dirty = True
+        return self._data.pop(key)
+
     def clear(self) -> None:
         self._data.clear()
         self.dirty = True

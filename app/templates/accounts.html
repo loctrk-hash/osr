@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% block title %}平台帳號管理{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>平台帳號管理</h1>
+    <p class="muted">管理平台管理員帳號、權限與密碼</p>
+  </div>
+</div>
+
+<details class="card" open>
+  <summary><strong>建立新帳號</strong></summary>
+  <form method="post" action="/admin/accounts" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <label>
+      <span>帳號 <em>必填</em></span>
+      <input name="userId" maxlength="32" required pattern="[A-Za-z0-9_]+" placeholder="英數字與底線">
+    </label>
+    <label>
+      <span>顯示名稱 <em>必填</em></span>
+      <input name="userName" maxlength="128" required placeholder="例：張三">
+    </label>
+    <label>
+      <span>密碼 <em>必填</em></span>
+      <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+    </label>
+    <label>
+      <span>確認密碼 <em>必填</em></span>
+      <input name="confirmPassword" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+    </label>
+    <label>
+      <span>權限等級</span>
+      <select name="userLevel">
+        <option value="90">超級管理員 (90)</option>
+        <option value="50">高級管理員 (50)</option>
+        <option value="25" selected>一般管理員 (25)</option>
+      </select>
+    </label>
+    <label>
+      <span>LINE ID (選填)</span>
+      <input name="lineId" maxlength="64" placeholder="U...">
+    </label>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">建立帳號</button>
+    </div>
+  </form>
+</details>
+
+<section class="card">
+  <div class="card-head">
+    <h2>帳號列表</h2>
+    <form method="get" action="/admin/accounts" class="inline-form">
+      <label class="check">
+        <input type="checkbox" name="include_inactive" value="true" {% if include_inactive %}checked{% endif %} onchange="this.form.submit()">
+        <span>顯示已停用</span>
+      </label>
+    </form>
+  </div>
+
+  {% if accounts %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>帳號</th>
+          <th>顯示名稱</th>
+          <th>LINE ID</th>
+          <th>權限等級</th>
+          <th>狀態</th>
+          <th>最後登入</th>
+          <th>建立時間</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in accounts %}
+        <tr class="{{ 'row-muted' if not a.isActive }}">
+          <td><code>{{ a.userId }}</code></td>
+          <td>{{ a.userName }}</td>
+          <td>{{ a.lineId or '—' }}</td>
+          <td>
+            <span class="badge {% if a.userLevel >= 90 %}badge-danger{% elif a.userLevel >= 50 %}badge-warn{% else %}badge-ok{% endif %}">
+              {{ a.userLevel }}
+            </span>
+            {% if a.userLevel >= 90 %}<small class="muted">超管</small>
+            {% elif a.userLevel >= 50 %}<small class="muted">高管</small>
+            {% else %}<small class="muted">一般</small>{% endif %}
+          </td>
+          <td>
+            {% if a.isActive %}
+              <span class="badge badge-ok">啟用</span>
+            {% else %}
+              <span class="badge badge-danger">已停用</span>
+            {% endif %}
+          </td>
+          <td>{{ a.lastLoginAt | taipei }}</td>
+          <td>{{ a.createdAt | taipei }}</td>
+          <td class="right">
+            {% if a.can_edit %}
+            <button class="btn btn-sm" onclick="openEditModal('{{ a.userId }}', '{{ a.userName | tojson }}', {{ a.userLevel }}, '{{ a.lineId or "" }}', {{ 'true' if a.isActive else 'false' }})">編輯</button>
+            {% endif %}
+            {% if a.can_reset_pw %}
+            <button class="btn btn-sm" onclick="openResetPwModal('{{ a.userId }}', '{{ a.userName | tojson }}')">重設密碼</button>
+            {% endif %}
+            {% if a.can_deactivate and a.isActive %}
+            <form method="post" action="/admin/accounts/{{ a.userId }}/deactivate" style="display:inline" onsubmit="return confirm('確定要停用帳號 {{ a.userId }} 嗎？');">
+              <input type="hidden" name="csrf" value="{{ csrf_token }}">
+              <button class="btn btn-sm btn-danger" type="submit">停用</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">尚無平台管理員帳號</p>
+  {% endif %}
+</section>
+
+<!-- Edit Modal -->
+<div id="editModal" class="modal" tabindex="-1">
+  <div class="modal-backdrop" onclick="closeModal('editModal')"></div>
+  <div class="modal-content">
+    <h3>編輯帳號</h3>
+    <form method="post" action="/admin/accounts/{{ '__TARGET__' }}/edit" id="editForm">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="targetUserId" id="editTargetId">
+      <label>
+        <span>顯示名稱</span>
+        <input name="userName" id="editUserName" maxlength="128">
+      </label>
+      <label>
+        <span>權限等級</span>
+        <select name="userLevel" id="editUserLevel">
+          <option value="90">超級管理員 (90)</option>
+          <option value="50">高級管理員 (50)</option>
+          <option value="25">一般管理員 (25)</option>
+        </select>
+      </label>
+      <label>
+        <span>LINE ID</span>
+        <input name="lineId" id="editLineId" maxlength="64" placeholder="U... (空白表示清除)">
+      </label>
+      <label>
+        <span>狀態</span>
+        <select name="isActive" id="editIsActive">
+          <option value="true">啟用</option>
+          <option value="false">停用</option>
+        </select>
+      </label>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">儲存</button>
+        <button class="btn btn-ghost" type="button" onclick="closeModal('editModal')">取消</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Reset Password Modal -->
+<div id="resetPwModal" class="modal" tabindex="-1">
+  <div class="modal-backdrop" onclick="closeModal('resetPwModal')"></div>
+  <div class="modal-content">
+    <h3>重設密碼</h3>
+    <p class="muted">為 <code id="resetPwTarget"></code> 設定新密碼（不需舊密碼）</p>
+    <form method="post" action="/admin/accounts/{{ '__TARGET__' }}/reset-password" id="resetPwForm">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="targetUserId" id="resetPwTargetId">
+      <label>
+        <span>新密碼</span>
+        <input name="newPassword" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+      </label>
+      <label>
+        <span>確認新密碼</span>
+        <input name="confirmPassword" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+      </label>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">重設密碼</button>
+        <button class="btn btn-ghost" type="button" onclick="closeModal('resetPwModal')">取消</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openEditModal(userId, userName, userLevel, lineId, isActive) {
+  document.getElementById('editTargetId').value = userId;
+  document.getElementById('editUserName').value = userName || '';
+  document.getElementById('editUserLevel').value = userLevel;
+  document.getElementById('editLineId').value = lineId || '';
+  document.getElementById('editIsActive').value = isActive ? 'true' : 'false';
+  document.getElementById('editForm').action = '/admin/accounts/' + encodeURIComponent(userId) + '/edit';
+  document.getElementById('editModal').style.display = 'flex';
+}
+
+function openResetPwModal(userId, userName) {
+  document.getElementById('resetPwTargetId').value = userId;
+  document.getElementById('resetPwTarget').textContent = userId + ' (' + userName + ')';
+  document.getElementById('resetPwForm').action = '/admin/accounts/' + encodeURIComponent(userId) + '/reset-password';
+  document.getElementById('resetPwModal').style.display = 'flex';
+}
+
+function closeModal(id) {
+  document.getElementById(id).style.display = 'none';
+}
+
+// Close modal on Escape key
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeModal('editModal');
+    closeModal('resetPwModal');
+  }
+});
+</script>
+
+<style>
+.modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.4);
+}
+.modal-content {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 1.5rem;
+  width: 100%;
+  max-width: 480px;
+}
+.modal-content h3 { margin-top: 0; }
+.modal-content .form-actions { margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end; }
+</style>
+{% endblock %}

@@ -58,6 +58,24 @@ class Settings(BaseSettings):
     invite_code_length: int = 8
     invite_conversation_ttl_seconds: int = 600
 
+    # Platform manager auth
+    platform_session_ttl_seconds: int = 86400
+    platform_argon2_memory_cost: int = 65536
+    platform_argon2_time_cost: int = 3
+    platform_argon2_parallelism: int = 4
+    # Cap concurrent Argon2 hashing (each verify needs ~64 MiB).
+    argon2_max_concurrency: int = 2
+
+    # Login throttling for the platform manager endpoints.
+    login_max_attempts: int = 5
+    login_attempt_window_seconds: int = 900
+    login_max_attempts_per_ip: int = 20
+    login_failure_delay_ms: int = 400
+    login_blocked_delay_ms: int = 1000
+    # ngrok (and most reverse proxies) set X-Forwarded-For; disable only when
+    # the app is reached directly and clients could spoof the header.
+    trust_forwarded_for: bool = True
+
     @field_validator("redis_prefix")
     @classmethod
     def normalize_redis_prefix(cls, value: str) -> str:

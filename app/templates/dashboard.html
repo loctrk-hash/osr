@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}儀表板{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>總覽</h1>
+    <p class="muted">平台目前狀態。所有時間以台北時間顯示。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-primary" href="/admin/shops">管理店家</a>
+    <a class="btn" href="/admin/staff">查詢員工</a>
+  </div>
+</div>
+
+<div class="grid grid-4">
+  <div class="card stat">
+    <span class="stat-label">有效店家</span>
+    <strong class="stat-value">{{ stats.activeShops }}</strong>
+    <span class="stat-foot">已刪除 {{ stats.deletedShops }} 間</span>
+  </div>
+  <div class="card stat">
+    <span class="stat-label">員工帳號</span>
+    <strong class="stat-value">{{ stats.staffCount }}</strong>
+    <span class="stat-foot">啟用中的 shopUserInfo</span>
+  </div>
+  <div class="card stat">
+    <span class="stat-label">店家角色綁定</span>
+    <strong class="stat-value">{{ stats.activeLinks }}</strong>
+    <span class="stat-foot">有效 userShop 筆數</span>
+  </div>
+  <div class="card stat {{ 'stat-warn' if stats.shopsWithoutManager }}">
+    <span class="stat-label">待指派店長</span>
+    <strong class="stat-value">{{ stats.shopsWithoutManager }}</strong>
+    <span class="stat-foot">已有店長 {{ stats.shopsWithManager }} 間</span>
+  </div>
+</div>
+
+<div class="grid grid-2">
+  <section class="card">
+    <h2>各角色人數</h2>
+    {% if stats.activeLinks %}
+    <ul class="bars">
+      {% for role in roles %}
+      {% set count = stats.roleCounts.get(role.roleId, 0) %}
+      <li>
+        <span class="bar-name">{{ role.roleName }}<small>{{ role.roleId }}</small></span>
+        <span class="bar-track">
+          <span class="bar-fill" style="width: {{ (count / max_role_count * 100) | round(1) }}%"></span>
+        </span>
+        <span class="bar-count">{{ count }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">目前沒有任何店家角色綁定。請先建立店家並指派店長。</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>待辦提示</h2>
+    <ul class="todo">
+      {% if stats.shopsWithoutManager %}
+      <li class="todo-item">
+        <strong>{{ stats.shopsWithoutManager }} 間店家尚未指派店長</strong>
+        <span class="muted">沒有店長時，該店無法自行管理員工與邀請碼。</span>
+        <a href="/admin/shops">前往指派 →</a>
+      </li>
+      {% else %}
+      <li class="todo-item todo-ok">所有有效店家都已指派店長。</li>
+      {% endif %}
+      {% if stats.deletedShops %}
+      <li class="todo-item">
+        <strong>{{ stats.deletedShops }} 間店家已刪除</strong>
+        <span class="muted">已刪除店家預設不顯示，可在店家頁勾選查看。</span>
+        <a href="/admin/shops?includeDeleted=true">查看已刪除 →</a>
+      </li>
+      {% endif %}
+      <li class="todo-item">
+        <strong>定期檢查角色權限</strong>
+        <span class="muted">角色權限會影響店家 App 可使用哪些功能。</span>
+        <a href="/admin/roles">檢查權限 →</a>
+      </li>
+    </ul>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>最近建立的店家</h2>
+    <a class="btn btn-sm" href="/admin/shops">全部店家</a>
+  </div>
+  {% if recent %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>店家名稱</th><th>店家編號</th><th>聯絡人</th><th>建立時間</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for shop in recent %}
+        <tr>
+          <td>{{ shop.shopName or shop.infoShopName or '（未命名）' }}</td>
+          <td><code>{{ shop.shopId }}</code></td>
+          <td>{{ shop.contact1 }}</td>
+          <td>{{ shop.createdAt | taipei }}</td>
+          <td class="right"><a href="/admin/shops/{{ shop.shopId }}">檢視</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">還沒有任何店家。到「店家」頁建立第一間店。</p>
+  {% endif %}
+</section>
+{% endblock %}

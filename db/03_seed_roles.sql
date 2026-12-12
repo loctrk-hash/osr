@@ -16,3 +16,31 @@ ON DUPLICATE KEY UPDATE
   roleName    = incoming.roleName,
   description = incoming.description,
   isActive    = incoming.isActive;
+
+-- Seed pfRoleAuth: which role may execute which program.
+-- programName uses ASCII snake_case codes.
+
+INSERT INTO pfRoleAuth (roleId, programName, isExecute) VALUES
+  -- manager: all programs
+  ('manager', 'shop_manage',        1),
+  ('manager', 'view_biz',           1),
+  ('manager', 'create_product',     1),
+  ('manager', 'create_invite',      1),
+  ('manager', 'calc_order',         1),
+  ('manager', 'checkout_order',     1),
+  ('manager', 'photo_order',        1),
+  ('manager', 'edit_order',         1),
+  -- FOH: calc, checkout, photo, edit
+  ('FOH',     'calc_order',         1),
+  ('FOH',     'checkout_order',     1),
+  ('FOH',     'photo_order',        1),
+  ('FOH',     'edit_order',         1),
+  -- cashier: calc, checkout only
+  ('cashier', 'calc_order',         1),
+  ('cashier', 'checkout_order',     1),
+  -- host: photo, edit only
+  ('host',    'photo_order',        1),
+  ('host',    'edit_order',         1)
+AS incoming
+ON DUPLICATE KEY UPDATE
+  isExecute = incoming.isExecute;
