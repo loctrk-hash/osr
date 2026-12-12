@@ -60,6 +60,11 @@ curl -sS http://127.0.0.1:3030/healthz
 - Rich Menu 的 area、label、postback key 集中在 `app/services/rich_menu_definitions.py`，不要在其他地方硬寫 bounds 或重複定義。
 - 平台管理後台（`/admin`）的 HTML 路由集中在 `app/routers/admin.py`，樣板在 `app/templates/`、樣式在 `app/static/admin.css`；新增頁面請沿用 `base.html` 與 `_render()`（自動帶入 CSRF token 與 flash）。HTML 頁面未登入時導向 `/admin/login`，不要回 401 JSON。
 - `/admin` 與 `/api/platform/*` 都呼叫 `app/services/platform_service.py`，不要在 router 直接寫 SQL；POST 成功後一律 `303` 轉址（PRG），避免重新整理重送。
+- **員工查詢（`/admin/staff`、`/api/platform/staff`）**：以 `shopUserInfo` 為主表 LEFT JOIN `userShop`，支援三種訪客模式：
+  - `guestOnly=true`：只顯示 roleId='guest' 或 defaultRole='guest'（含無店家者）
+  - `includeGuests=true`：包含未加入店家的 guest
+  - 預設：只顯示有 `userShop` 記錄的員工
+- **狀態顯示優先序**：`userActive=0` →「帳號停用」；有 `shopId` →看 `linkActive`；無 `shopId` 且 `userActive=1` →「啟用」
 - Rich Menu 圖片上傳必須使用 `LINE_API_DATA_BASE_URL`（`https://api-data.line.me`）；一般 Messaging API 使用 `LINE_API_BASE_URL`。
 - Rich Menu 尚未實作的項目由 `handle_postback()` 回覆選單文字；「切換店家」使用 Quick Reply（`osr:rm:switch_shop` / `osr:rm:switch_shop:confirm:*`）在 `app/line/handlers.py` 處理。新增功能時在 handler 補上處理，不要改回 message action。
 - 重建 Rich Menu 會使既有 per-user 綁定失效；變更選單後需讓使用者重新觸發 follow / `test` / `ping`，或日後實作批次 relink。

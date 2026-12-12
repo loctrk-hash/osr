@@ -651,6 +651,22 @@ curl -X DELETE "http://127.0.0.1:3030/api/platform/shops/shopsev284q22v8eru2p4zg
 ```bash
 curl "http://127.0.0.1:3030/api/platform/staff?shopId=shopsev284q22v8eru2p4zgu9u5wi3pg&roleId=manager&keyword=test&activeOnly=true&limit=100&offset=0"
 ```
+
+**查詢參數**：
+
+| 參數 | 型別 | 說明 |
+|------|------|------|
+| `shopId` | string | 店家 ID（可選） |
+| `roleId` | string | 角色 ID（可選） |
+| `keyword` | string | 關鍵字搜尋 LINE userId / 顯示名稱 / 暱稱（可選） |
+| `activeOnly` | boolean | 僅顯示啟用帳號（預設 true） |
+| `guestOnly` | boolean | **只顯示訪客**（roleId='guest' 或 defaultRole='guest'，含未加入店家者） |
+| `includeGuests` | boolean | **包含未加入店家的訪客**（預設 false） |
+| `limit` | int | 每頁筆數（預設 100，最大 500） |
+| `offset` | int | 偏移量（預設 0） |
+
+> **guestOnly** 與 **includeGuests** 互斥：guestOnly=true 時只看訪客；includeGuests=true 時包含未加入店家的訪客；兩者都 false（預設）時只看有 userShop 記錄的員工。
+
 ```json
 {
   "staff": [
@@ -673,6 +689,14 @@ curl "http://127.0.0.1:3030/api/platform/staff?shopId=shopsev284q22v8eru2p4zgu9u
   ]
 }
 ```
+
+**狀態顯示邏輯**（Admin UI `/admin/staff`）：
+
+| 使用者類型 | 判斷依據 | 顯示 |
+|------------|----------|------|
+| 帳號本身停用 | `userActive=0` | **帳號停用**（紅標，最高優先級） |
+| 有店家 | `linkActive` (userShop.isActive) | 啟用/停用（綠/紅標） |
+| Guest、無店家 | `userActive=1` | **啟用**（綠標） |
 
 ### 角色權限
 

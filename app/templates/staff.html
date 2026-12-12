@@ -76,8 +76,13 @@
           <td>{{ s.nickName or '—' }}</td>
           <td>{{ s.roleId or (s.defaultRole if s.defaultRole else '—') }}</td>
           <td>
-            {% if s.linkActive %}<span class="badge badge-ok">啟用</span>{% else %}<span class="badge badge-danger">停用</span>{% endif %}
-            {% if not s.userActive %}<span class="badge badge-danger">帳號停用</span>{% endif %}
+            {% if not s.userActive %}
+              <span class="badge badge-danger">帳號停用</span>
+            {% elif s.shopId %}
+              {% if s.linkActive %}<span class="badge badge-ok">啟用</span>{% else %}<span class="badge badge-danger">停用</span>{% endif %}
+            {% else %}
+              <span class="badge badge-ok">啟用</span>
+            {% endif %}
             {% if s.defaultShop and s.defaultShop == s.shopId %}<span class="badge">預設</span>{% endif %}
           </td>
           <td>{{ s.lastLoginAt | taipei }}</td>
